@@ -180,14 +180,18 @@ function drawTower(t){
   ctx.fillStyle='#6e6257'; rr(t.x-17,t.y-6,34,22,6); ctx.fill();
   ctx.fillStyle='#5b5045'; ctx.fillRect(t.x-17,t.y+4,34,6);
   ctx.fillStyle='#8d8172'; ctx.fillRect(t.x-17,t.y-6,34,5);
-  ctx.fillStyle='#cfc4ae'; rr(t.x-12,t.y-44,24,40,7); ctx.fill();
-  ctx.fillStyle='rgba(0,0,0,.12)'; ctx.fillRect(t.x+6,t.y-44,6,40);
-  ctx.fillStyle='#b9ad95'; ctx.fillRect(t.x-12,t.y-36,24,3); ctx.fillRect(t.x-12,t.y-24,24,3);
-  ctx.fillStyle='#6e6257'; ctx.beginPath();ctx.ellipse(t.x,t.y-45,15,5,0,0,7);ctx.fill();
+  const h=40+(t.lvl-1)*9, topY=t.y-4-h;
+  ctx.fillStyle='#cfc4ae'; rr(t.x-12,topY,24,h,7); ctx.fill();
+  ctx.fillStyle='rgba(0,0,0,.12)'; ctx.fillRect(t.x+6,topY,6,h);
+  ctx.fillStyle='#b9ad95'; ctx.fillRect(t.x-12,topY+h*.2,24,3); ctx.fillRect(t.x-12,topY+h*.55,24,3);
+  if(t.lvl>=2){ctx.fillStyle='#6e6257';ctx.beginPath();ctx.ellipse(t.x,topY+h*.4,16,4.5,0,0,7);ctx.fill();ctx.fillStyle='#8d8172';ctx.fillRect(t.x-16,topY+h*.4-4,32,4);}
+  if(t.lvl>=3){ctx.fillStyle='#cfc4ae';for(const dx of[-11,-4,3])ctx.fillRect(t.x+dx,topY-6,5,7);ctx.fillStyle='#ffd040';ctx.fillRect(t.x-12,topY-2,24,3);}
+  ctx.fillStyle='#6e6257'; ctx.beginPath();ctx.ellipse(t.x,topY,15,5,0,0,7);ctx.fill();
+  const cupR=9+t.lvl;
   ctx.fillStyle='#8a5a2b';
-  ctx.beginPath();ctx.moveTo(t.x-9,t.y-60);ctx.lineTo(t.x+9,t.y-60);ctx.lineTo(t.x+6,t.y-49);ctx.lineTo(t.x-6,t.y-49);ctx.closePath();ctx.fill();
-  ctx.fillStyle=st.color; ctx.beginPath();ctx.ellipse(t.x,t.y-60,9,3.2,0,0,7);ctx.fill();
-  ctx.fillStyle='rgba(255,255,255,.5)'; ctx.beginPath();ctx.arc(t.x-3,t.y-61,1.8,0,7);ctx.fill();
+  ctx.beginPath();ctx.moveTo(t.x-cupR,topY-15);ctx.lineTo(t.x+cupR,topY-15);ctx.lineTo(t.x+cupR*.65,topY-3);ctx.lineTo(t.x-cupR*.65,topY-3);ctx.closePath();ctx.fill();
+  ctx.fillStyle=st.color; ctx.beginPath();ctx.ellipse(t.x,topY-15,cupR,3.2,0,0,7);ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,.5)'; ctx.beginPath();ctx.arc(t.x-3,topY-16,1.8,0,7);ctx.fill();
   for(let i=0;i<t.lvl-1;i++){ctx.fillStyle='#ffd040';ctx.beginPath();ctx.arc(t.x-8+i*8,t.y+20,3.2,0,7);ctx.fill();}
   if(st.aura){ctx.strokeStyle='rgba(240,200,60,.4)';ctx.lineWidth=3;ctx.beginPath();ctx.arc(t.x,t.y-6,st.range,0,7);ctx.stroke();}
   if(selectedTower===t){ctx.strokeStyle='#fff';ctx.lineWidth=2.5;ctx.setLineDash([8,6]);ctx.beginPath();ctx.arc(t.x,t.y-6,st.range,0,7);ctx.stroke();ctx.setLineDash([]);}
@@ -573,7 +577,7 @@ canvas.addEventListener('pointerdown',ev=>{
   if(!game||game.over)return;
   // кнопки HUD
   if(p.y<64&&!g_spawningBtn(p))return;
-  if(p.y>VH-64&&p.y<VH&&selectedTower){ // меню улучшения/сноса
+  if(selectedTower&&p.x>VW/2-240&&p.x<VW/2+240&&p.y>VH-250&&p.y<VH-130){ // меню улучшения/сноса
     if(p.x>VW/2-220&&p.x<VW/2-20&&p.y>VH-195&&p.y<VH-151){
       const t=selectedTower, cost=UPGRADE[t.lvl];
       if(t.lvl<3&&game.money>=cost){game.money-=cost;t.lvl++;sfx('coin');}
