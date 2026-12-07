@@ -110,7 +110,7 @@ function newGame(idx){
   const g={
     L, weather:L.weather||(idx>=3?WEATHERS[idx%6]:'sun'), squad:[], squadCd:0, flash:0, charged:0, money:110, girls:5, wave:0, waveT:5, spawning:false, spawnQ:[], enemies:[], towers:[], bullets:[], parts:[], floats:[],
     kills:0, time:0, over:false, path:L.path, trees:makeTrees(L.path,idx), bolts:[], endless:false, round:1, roundWaves:5, seed:(Math.random()*1e9)|0, airPath:[[L.path[0][0],L.path[0][1]-200],[L.path[L.path.length-1][0],L.path[L.path.length-1][1]-200]],
-    city:L.path[L.path.length-1], start:L.path[0]
+    city:[Math.min(L.path[L.path.length-1][0],VW-120),Math.min(L.path[L.path.length-1][1],VH-150)], start:L.path[0]
   };
   setRiver(g);
   return g;
@@ -301,25 +301,50 @@ function house(x,y,c1,c2){
   ctx.fillStyle='#bfe8ff'; ctx.fillRect(x-22,y-36,12,12); ctx.fillRect(x+10,y-36,12,12);
 }
 function drawCity(x,y){
-  house(x-64,y-6,'#c89050','#7a4a20');
-  house(x+2,y+2,'#d8a860','#8a5a2b');
-  house(x+58,y-10,'#b87f42','#6e4318');
-  ctx.fillStyle='#8a6a3a';
-  for(let i=-3;i<=3;i++)ctx.fillRect(x+i*22-2,y+18,4,14);
-  ctx.fillStyle='#8a6a3a';ctx.fillRect(x-70,y+20,140,4);
   const t=game?game.time:0;
-  drawMan(x-36,y+16+Math.sin(t*2)*1.5,.7,'#b03030',.4,2.6);
-  drawMan(x+38,y+18+Math.sin(t*2+2)*1.5,.7,'#3060c0',2.8,.5);
-  drawMan(x+4,y+24+Math.sin(t*2+4)*1.5,.65,'#40a050',.9,2.2);
+  ctx.fillStyle='rgba(0,0,0,.15)'; ctx.beginPath();ctx.ellipse(x,y+34,96,16,0,0,7);ctx.fill();
+  // огород с грядками
+  ctx.fillStyle='#7a5528'; ctx.fillRect(x-96,y-8,42,36);
+  ctx.strokeStyle='#5d3a1a'; ctx.lineWidth=1.5;
+  for(let r=0;r<3;r++){ctx.beginPath();ctx.moveTo(x-94,y+r*11);ctx.lineTo(x-56,y+r*11);ctx.stroke();}
+  ctx.fillStyle='#6fae32';
+  for(let r=0;r<3;r++)for(let c=0;c<3;c++){ctx.beginPath();ctx.arc(x-88+c*13,y-4+r*11,3.5,0,7);ctx.fill();}
+  // стог сена
+  ctx.fillStyle='#d8b040'; ctx.beginPath();ctx.arc(x+76,y+14,11,0,7);ctx.fill();
+  ctx.fillStyle='#c09830'; ctx.beginPath();ctx.arc(x+76,y+19,11,Math.PI,0);ctx.fill();
+  ctx.strokeStyle='#a8842a'; ctx.lineWidth=1.5;
+  ctx.beginPath();ctx.moveTo(x+70,y+8);ctx.lineTo(x+82,y+18);ctx.moveTo(x+72,y+20);ctx.lineTo(x+80,y+6);ctx.stroke();
+  // четыре избы
+  house(x-52,y-12,'#c89050','#7a4a20');
+  house(x+8,y+2,'#d8a860','#8a5a2b');
+  house(x+68,y-16,'#b87f42','#6e4318');
+  house(x+8,y-50,'#c89050','#8a5a2b');
+  // колодец
+  ctx.fillStyle='#8a6a3a'; ctx.fillRect(x-40,y+20,26,14);
+  ctx.fillStyle='#2a5a8a'; ctx.fillRect(x-36,y+21,18,5);
+  ctx.strokeStyle='#5d3a1a'; ctx.lineWidth=3;
+  ctx.beginPath();ctx.moveTo(x-38,y+22);ctx.lineTo(x-38,y+2);ctx.moveTo(x-16,y+22);ctx.lineTo(x-16,y+2);ctx.stroke();
+  ctx.fillStyle='#a0522d';
+  ctx.beginPath();ctx.moveTo(x-44,y+2);ctx.lineTo(x-27,y-10);ctx.lineTo(x-10,y+2);ctx.closePath();ctx.fill();
+  // забор с калиткой
+  ctx.fillStyle='#8a6a3a';
+  for(let i=-4;i<=4;i++){if(Math.abs(i)<1)continue;ctx.fillRect(x+i*22-2,y+30,4,15);}
+  ctx.fillRect(x-92,y+33,40,4); ctx.fillRect(x+4,y+33,88,4);
+  // жители
+  drawMan(x-72,y+26+Math.sin(t*2)*1.5,.6,'#b03030',.4,2.6);
+  drawMan(x+42,y+30+Math.sin(t*2+2)*1.5,.6,'#3060c0',2.8,.5);
+  drawMan(x-14,y+38+Math.sin(t*2+4)*1.5,.55,'#40a050',.9,2.2);
+  drawMan(x-46,y-2+Math.sin(t*1.6+1)*1.5,.55,'#8e5ad2',2.2,.9);
+  drawMan(x+58,y-2+Math.sin(t*1.6+3)*1.5,.55,'#d08830',.7,2.4);
   if(game&&game.squadCd>0){
     ctx.strokeStyle='rgba(255,220,80,.8)';ctx.lineWidth=3;
     ctx.beginPath();ctx.arc(x,y+8,78,-Math.PI/2,-Math.PI/2+6.283*(1-game.squadCd/60));ctx.stroke();
-    txtO('Отряд: '+Math.ceil(game.squadCd)+'с',x,y-84,15,'#ffe060','center');
+    txtO('Отряд: '+Math.ceil(game.squadCd)+'с',x,y-128,15,'#ffe060','center');
   } else {
     const pul=.5+.5*Math.sin((game?game.time*3:0));
     ctx.strokeStyle='rgba(255,220,80,'+(0.3+0.3*pul).toFixed(2)+')';ctx.lineWidth=2.5;
     ctx.setLineDash([6,6]);ctx.beginPath();ctx.arc(x,y+8,78,0,7);ctx.stroke();ctx.setLineDash([]);
-    txtO('Отряд!',x,y-84,15,'#ffe060','center');
+    txtO('Отряд!',x,y-128,15,'#ffe060','center');
   }
 }
 function drawRiver(g){
@@ -515,11 +540,12 @@ function drawTower(t,icon){
 }
 function drawEnemy(e){
   const tt=game?game.time:0;
-  const bob=e.air?Math.sin(tt*7+e.x)*3:Math.abs(Math.sin(tt*9+e.x))*-4;
+  const ph=(e.dist||0)*.05;
+  const bob=e.air?Math.sin(tt*3+ph)*2.5:Math.abs(Math.sin(tt*4+ph))*-2.5;
   const y=e.y+bob;
   ctx.fillStyle='rgba(0,0,0,.22)'; ctx.beginPath();ctx.ellipse(e.x,e.y+e.r*.85,e.r*.9,e.r*.3,0,0,7);ctx.fill();
   if(e.air){
-    const fl=Math.sin(tt*16+e.x)*0.6;
+    const fl=Math.sin(tt*9+ph)*0.6;
     ctx.fillStyle='rgba(30,25,50,.85)';
     for(const s of[-1,1]){
       ctx.beginPath();
@@ -641,7 +667,7 @@ function nextRound(g){
   g.seed=(Math.random()*1e9)|0;
   const rnd=mkRng(g.seed>>>0);
   g.path=genPath(rnd);
-  g.start=g.path[0]; g.city=g.path[g.path.length-1];
+  g.start=g.path[0]; g.city=[Math.min(g.path[g.path.length-1][0],VW-120),Math.min(g.path[g.path.length-1][1],VH-150)];
   g.airPath=[[g.start[0],g.start[1]-200],[g.city[0],g.city[1]-200]];
   g.trees=makeTrees(g.path,g.round*7919+g.seed%100000);
   setRiver(g);
@@ -899,13 +925,13 @@ function renderHUD(){
     const air=w.some(x=>ENEMIES[x[0]].air), gr=w.some(x=>!ENEMIES[x[0]].air);
     const hint=air&&gr?'Земля+Воздух':air?'Летающие!':'Наземные';
     txtO('Дальше: '+hint+' через '+Math.ceil(g.waveT)+'с',VW-170,42,18,'#a0e0ff','right');
-    // кнопка скорости
-    ctx.fillStyle='#3060c0'; rr(VW-150,12,70,40,8); ctx.fill();
-    ctx.fillStyle='#fff'; ctx.textAlign='center'; ctx.fillText(speed+'x',VW-115,40);
-    ctx.fillStyle='#c04040'; rr(VW-70,12,50,40,8); ctx.fill();
-    ctx.fillStyle='#fff'; ctx.fillText('II',VW-45,40);
-    ctx.textAlign='left';
   }
+  // кнопки скорости/паузы — всегда на месте
+  ctx.fillStyle='#3060c0'; rr(VW-150,12,70,40,8); ctx.fill();
+  ctx.fillStyle='#fff'; ctx.textAlign='center'; ctx.fillText(speed+'x',VW-115,40);
+  ctx.fillStyle=speed===0?'#e0a040':'#c04040'; rr(VW-70,12,50,40,8); ctx.fill();
+  ctx.fillStyle='#fff'; ctx.fillText(speed===0?'▶':'II',VW-45,40);
+  ctx.textAlign='left';
   ctx.fillStyle='#7a4f22'; rr(590,12,80,40,8); ctx.fill();
   ctx.fillStyle='#fff'; ctx.textAlign='center'; ctx.fillText('Меню',630,40); ctx.textAlign='left';
   // панель башен
@@ -1174,10 +1200,8 @@ canvas.addEventListener('pointerdown',ev=>{
 });
 function g_spawningBtn(p){
   if(p.x>590&&p.x<670&&p.y>12&&p.y<52){exitAsk=true;return false;}
-  if(!game.spawning&&game.wave<(game.endless?game.roundWaves:game.L.waves.length)){
-    if(p.x>VW-150&&p.x<VW-80&&p.y>12&&p.y<52){speed=speed===1?2:1;return false;}
-    if(p.x>VW-70&&p.x<VW-20&&p.y>12&&p.y<52){speed=speed===0?1:0;return false;}
-  }
+  if(p.x>VW-150&&p.x<VW-80&&p.y>12&&p.y<52){speed=speed===1?2:1;return false;}
+  if(p.x>VW-70&&p.x<VW-20&&p.y>12&&p.y<52){speed=speed===0?1:0;return false;}
   return true;
 }
 canvas.addEventListener('pointermove',ev=>{const p=toGame(ev);mx=p.x;my=p.y;});
