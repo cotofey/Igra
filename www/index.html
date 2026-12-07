@@ -37,6 +37,7 @@ function sfx(type){
     o.connect(g); g.connect(AC.destination);
     const t=AC.currentTime;
     if(type==='shoot'){o.frequency.setValueAtTime(600,t);o.frequency.exponentialRampToValueAtTime(200,t+.08);g.gain.setValueAtTime(.05,t);g.gain.exponentialRampToValueAtTime(.001,t+.08);o.start(t);o.stop(t+.09);}
+    else if(type==='zap'){o.type='square';o.frequency.setValueAtTime(1200,t);o.frequency.exponentialRampToValueAtTime(300,t+.12);g.gain.setValueAtTime(.045,t);g.gain.exponentialRampToValueAtTime(.001,t+.12);o.start(t);o.stop(t+.13);}
     else if(type==='boom'){o.type='sawtooth';o.frequency.setValueAtTime(150,t);o.frequency.exponentialRampToValueAtTime(40,t+.2);g.gain.setValueAtTime(.08,t);g.gain.exponentialRampToValueAtTime(.001,t+.2);o.start(t);o.stop(t+.21);}
     else if(type==='coin'){o.frequency.setValueAtTime(900,t);o.frequency.setValueAtTime(1300,t+.06);g.gain.setValueAtTime(.05,t);g.gain.exponentialRampToValueAtTime(.001,t+.12);o.start(t);o.stop(t+.13);}
     else if(type==='lose'){o.type='triangle';o.frequency.setValueAtTime(300,t);o.frequency.exponentialRampToValueAtTime(80,t+.5);g.gain.setValueAtTime(.1,t);g.gain.exponentialRampToValueAtTime(.001,t+.5);o.start(t);o.stop(t+.51);}
@@ -50,7 +51,8 @@ const TOWERS={
   ground:{name:'Катапульта',cost:15,color:'#b03030',range:110,rate:1.4,dmg:8,air:false,splash:60,desc:'Бьёт группу, только земля'},
   air:{name:'Зенитка',cost:15,color:'#3060c0',range:120,rate:1.0,dmg:7,air:true,airOnly:true,multi:3,desc:'Бьёт группу летающих'},
   slow:{name:'Ледяная',cost:20,color:'#40b0d0',range:130,rate:1.5,dmg:4,air:true,slow:.5,slowT:2,desc:'Замедляет врагов'},
-  speed:{name:'Барабан',cost:25,color:'#d0a020',range:140,rate:99,dmg:0,air:true,aura:1.6,desc:'Ускоряет соседние башни'}
+  speed:{name:'Барабан',cost:25,color:'#d0a020',range:140,rate:99,dmg:0,air:true,aura:1.6,desc:'Ускоряет соседние башни'},
+  tesla:{name:'Тесла',cost:35,color:'#70d0ff',range:120,rate:.5,dmg:5,air:true,chain:10,desc:'Молнии бьют до 10 врагов в зоне постоянно'}
 };
 const UPGRADE=[0,12,20]; // доплата за ур.2, ур.3
 function towerStats(kind,lvl){
@@ -58,7 +60,7 @@ function towerStats(kind,lvl){
   return {range:b.range*(1+(lvl-1)*.15), rate:b.rate/(1+(lvl-1)*.35), dmg:Math.round(b.dmg*m),
     splash:b.splash?b.splash*(1+(lvl-1)*.2):0, multi:b.multi?b.multi+lvl-1:0,
     slow:b.slow?Math.min(.8,b.slow+(lvl-1)*.12):0, slowT:b.slowT||0,
-    aura:b.aura?b.aura+(lvl-1)*.3:0, air:b.air, airOnly:b.airOnly, cost:b.cost, color:b.color, name:b.name, desc:b.desc};
+    aura:b.aura?b.aura+(lvl-1)*.3:0, chain:b.chain||0, air:b.air, airOnly:b.airOnly, cost:b.cost, color:b.color, name:b.name, desc:b.desc};
 }
 
 // ---------- враги ----------
@@ -106,7 +108,7 @@ function newGame(idx){
   const L=LEVELS[idx];
   return {
     L, money:110, girls:5, wave:0, waveT:5, spawning:false, spawnQ:[], enemies:[], towers:[], bullets:[], parts:[], floats:[],
-    kills:0, time:0, over:false, path:L.path, trees:makeTrees(L.path,idx), endless:false, round:1, roundWaves:5, seed:(Math.random()*1e9)|0, airPath:[[L.path[0][0],L.path[0][1]-200],[L.path[L.path.length-1][0],L.path[L.path.length-1][1]-200]],
+    kills:0, time:0, over:false, path:L.path, trees:makeTrees(L.path,idx), bolts:[], endless:false, round:1, roundWaves:5, seed:(Math.random()*1e9)|0, airPath:[[L.path[0][0],L.path[0][1]-200],[L.path[L.path.length-1][0],L.path[L.path.length-1][1]-200]],
     city:L.path[L.path.length-1], start:L.path[0]
   };
 }
@@ -155,6 +157,19 @@ function drawBG(L,t){
     ctx.ellipse(x-34*s,y-4*s,26*s,11*s,0,0,7);
     ctx.fill();
   }
+  const ph=(state==='play'&&game&&game.endless)?(game.round-1)%4:0;
+  if(ph===0){ctx.fillStyle='rgba(255,224,96,.25)';ctx.beginPath();ctx.arc(1140,72,52,0,7);ctx.fill();ctx.fillStyle='#ffe060';ctx.beginPath();ctx.arc(1140,72,34,0,7);ctx.fill();}
+  else if(ph===1){ctx.fillStyle='rgba(255,140,60,.3)';ctx.beginPath();ctx.arc(1160,118,46,0,7);ctx.fill();ctx.fillStyle='#ff9a4a';ctx.beginPath();ctx.arc(1160,118,32,0,7);ctx.fill();}
+  else if(ph===2){
+    for(let i=0;i<36;i++){ctx.globalAlpha=.35+((i*37)%55)/100;ctx.fillStyle='#fff';ctx.fillRect((i*197+31)%VW,(i*113+17)%105,2,2);}
+    ctx.globalAlpha=1;
+    ctx.fillStyle='#f4f0d8';ctx.beginPath();ctx.arc(1100,66,28,0,7);ctx.fill();
+    ctx.fillStyle='#8fc9ee';ctx.beginPath();ctx.arc(1111,58,24,0,7);ctx.fill();
+  } else {
+    ctx.fillStyle='rgba(255,200,130,.3)';ctx.beginPath();ctx.arc(140,120,44,0,7);ctx.fill();
+    ctx.fillStyle='#ffd9a0';ctx.beginPath();ctx.arc(140,120,30,0,7);ctx.fill();
+    ctx.globalAlpha=.6;ctx.fillStyle='#e8e4cc';ctx.beginPath();ctx.arc(1120,60,20,0,7);ctx.fill();ctx.globalAlpha=1;
+  }
   ctx.fillStyle='#9fd35f';
   ctx.beginPath();ctx.moveTo(0,130);
   for(let x=0;x<=VW;x+=120)ctx.quadraticCurveTo(x+60,86+((x/120)%2)*26,x+120,130);
@@ -192,11 +207,11 @@ function posAt(p,d){
 function drawRoad(p){
   ctx.lineCap='round'; ctx.lineJoin='round';
   const S=(w,c,dy)=>{ctx.save();if(dy)ctx.translate(0,dy);ctx.strokeStyle=c;ctx.lineWidth=w;ctx.beginPath();ctx.moveTo(p[0][0],p[0][1]);for(let i=1;i<p.length;i++)ctx.lineTo(p[i][0],p[i][1]);ctx.stroke();ctx.restore();};
-  S(64,'rgba(40,25,5,.22)',4);
-  S(64,'#6d4f26');
-  S(56,'#a5763d');
-  S(46,'#e2b475');
-  S(30,'#eed096');
+  S(68,'#5a401e');
+  S(68,'rgba(0,0,0,.30)',-3);
+  S(56,'#a87c42',3);
+  S(40,'#c9a267',3);
+  S(22,'#dbb678',3);
   const total=pathLen(p), rnd=mkRng(7);
   ctx.lineWidth=2;
   for(let d=10;d<total-10;d+=8){
@@ -358,6 +373,19 @@ function drawTower(t,icon){
       ctx.beginPath();ctx.moveTo(t.x+cx*s,gy-6);ctx.lineTo(t.x+cx*s,gy-4-h*cs*.75);ctx.lineTo(t.x+cx*s+2*cs*s,gy-4);ctx.closePath();ctx.fill();
     }
     ctx.fillStyle=st.color; ctx.beginPath();ctx.arc(t.x,gy-4-h*1.3-2,2.5*s,0,7);ctx.fill();
+  } else if(t.kind==='tesla'){
+    const h=30*s;
+    ctx.fillStyle='#6a7080'; ctx.fillRect(t.x-3*s,gy-4-h,6*s,h+2);
+    ctx.fillStyle='#565c6a'; ctx.fillRect(t.x-3*s,gy-4-h*.35,6*s,2*s);
+    for(let i=0;i<5;i++){
+      ctx.fillStyle=i%2?'#c07830':'#a86420';
+      ctx.beginPath();ctx.ellipse(t.x,gy-8*s-i*4.2*s,(10-i)*s,2.3*s,0,0,7);ctx.fill();
+    }
+    const sp=.5+.5*Math.sin((game?game.time*9:0)+t.x);
+    ctx.strokeStyle='#8fa0b5'; ctx.lineWidth=1.5;
+    ctx.beginPath();ctx.moveTo(t.x,gy-27*s);ctx.lineTo(t.x,gy-34*s);ctx.stroke();
+    ctx.fillStyle='#98a5b8'; ctx.beginPath();ctx.arc(t.x,gy-38*s,6*s,0,7);ctx.fill();
+    ctx.fillStyle='rgba(150,230,255,'+(0.35+0.45*sp)+')'; ctx.beginPath();ctx.arc(t.x,gy-38*s,(9+2.5*sp)*s,0,7);ctx.fill();
   } else {
     ctx.strokeStyle='#6e4318'; ctx.lineWidth=3.5*s; ctx.lineCap='round';
     ctx.beginPath();
@@ -475,7 +503,7 @@ function genPath(rnd){
 }
 function nextRound(g){
   g.round++; g.wave=0; g.spawning=false; g.spawnQ=[]; g.spawnClock=0; g.waveT=8;
-  g.towers=[]; g.bullets=[]; g.money=110; selectedShop=null; selectedTower=null;
+  g.towers=[]; g.bullets=[]; g.bolts=[]; g.money=110; selectedShop=null; selectedTower=null;
   g.seed=(Math.random()*1e9)|0;
   const rnd=mkRng(g.seed>>>0);
   g.path=genPath(rnd);
@@ -483,7 +511,7 @@ function nextRound(g){
   g.airPath=[[g.start[0],g.start[1]-200],[g.city[0],g.city[1]-200]];
   g.trees=makeTrees(g.path,g.round*7919+g.seed%100000);
   g.girls=Math.min(5,g.girls+1);
-  g.floats.push({x:VW/2,y:VH/2-40,txt:'РАУНД '+g.round+'!',t:0,color:'#ffd040'});
+  g.floats.push({x:VW/2,y:VH/2-40,txt:'ДЕНЬ '+g.round+'!',t:0,color:'#ffd040'});
   sfx('win');
 }
 function startWave(g){
@@ -549,6 +577,14 @@ function update(dt){
     if(t.cd>0)t.cd-=dt;
     if(st.aura)continue;
     if(t.cd<=0){
+      if(st.chain){
+        const targets=g.enemies.filter(e=>Math.hypot(e.x-t.x,e.y-t.y)<=st.range).slice(0,st.chain);
+        if(targets.length){
+          for(const e of targets){damage(g,e,st.dmg); g.bolts.push({x1:t.x,y1:t.y-20,x2:e.x,y2:e.y,tg:e,t:0});}
+          sfx('zap'); t.cd=st.rate;
+        }
+        continue;
+      }
       const targets=g.enemies.filter(e=>Math.hypot(e.x-t.x,e.y-t.y)<=st.range&&(st.airOnly?e.air:!(!st.air&&e.air)));
       if(targets.length){
         if(st.multi){ targets.slice(0,st.multi).forEach(e=>fireAt(g,t,st,e)); }
@@ -573,6 +609,8 @@ function update(dt){
     } else { b.x+=dx/d*b.sp*dt; b.y+=dy/d*b.sp*dt; }
   }
   g.bullets=g.bullets.filter(b=>!b.dead);
+  for(const b of g.bolts)b.t+=dt;
+  g.bolts=g.bolts.filter(b=>b.t<.22);
   g.enemies=g.enemies.filter(e=>!e.dead);
   for(const p of g.parts){p.t+=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=300*dt;}
   g.parts=g.parts.filter(p=>p.t<.6);
@@ -613,9 +651,25 @@ function render(){
   const drawList=[...g.trees.map(tr=>({y:tr.y,d:()=>drawTree(tr,g.time)})),...g.towers.map(t=>({y:t.y,d:()=>drawTower(t)})),...g.enemies.map(e=>({y:e.y,d:()=>drawEnemy(e)}))];
   drawList.sort((a,b)=>a.y-b.y).forEach(o=>o.d());
   for(const b of g.bullets){ctx.fillStyle=b.color;ctx.beginPath();ctx.arc(b.x,b.y,5,0,7);ctx.fill();}
+  for(const b of g.bolts){
+    const ex=b.tg&&!b.tg.dead?b.tg.x:b.x2, ey=b.tg&&!b.tg.dead?b.tg.y:b.y2;
+    ctx.globalAlpha=1-b.t/.22; ctx.lineJoin='round';
+    ctx.strokeStyle='rgba(120,210,255,.9)'; ctx.lineWidth=3;
+    ctx.beginPath(); ctx.moveTo(b.x1,b.y1);
+    for(let i=1;i<5;i++){const tt=i/5; ctx.lineTo(b.x1+(ex-b.x1)*tt+(Math.random()-.5)*16,b.y1+(ey-b.y1)*tt+(Math.random()-.5)*16);}
+    ctx.lineTo(ex,ey); ctx.stroke();
+    ctx.strokeStyle='#fff'; ctx.lineWidth=1.2; ctx.stroke();
+    ctx.globalAlpha=1;
+  }
   for(const p of g.parts){ctx.globalAlpha=1-p.t/.6;ctx.fillStyle=p.c;ctx.fillRect(p.x-3,p.y-3,6,6);ctx.globalAlpha=1;}
   ctx.textAlign='center';
   for(const f of g.floats){ctx.globalAlpha=1-f.t/1.2;txtO(f.txt,f.x,f.y-f.t*30,18,f.color,'center');ctx.globalAlpha=1;}
+  if(g.endless){
+    const ph=(g.round-1)%4;
+    if(ph===1){ctx.fillStyle='rgba(255,120,40,.16)';ctx.fillRect(0,0,VW,VH);}
+    else if(ph===2){ctx.fillStyle='rgba(10,20,70,.42)';ctx.fillRect(0,0,VW,VH);}
+    else if(ph===3){ctx.fillStyle='rgba(255,170,110,.12)';ctx.fillRect(0,0,VW,VH);}
+  }
   renderHUD();
   if(state==='win')renderWin();
   if(state==='lose')renderLose();
@@ -630,7 +684,7 @@ function renderHUD(){
   txtO('♥ '+g.girls,170,42,24,'#ff80a0','left');
   const wMax=g.endless?g.roundWaves:g.L.waves.length;
   const waveNum=Math.min(g.wave+(g.spawning?0:1),wMax);
-  txtO(g.endless?('Раунд '+g.round+'   Волна '+waveNum+'/'+wMax):('Волна '+waveNum+'/'+wMax+'  «'+g.L.name+'»'),300,42,20,'#ffffff','left');
+  txtO(g.endless?('День '+g.round+'   Волна '+waveNum+'/'+wMax):('Волна '+waveNum+'/'+wMax+'  «'+g.L.name+'»'),300,42,20,'#ffffff','left');
   if(!g.spawning&&g.wave<wMax){
     const w=g.endless?endlessWave(g):g.L.waves[g.wave];
     const air=w.some(x=>ENEMIES[x[0]].air), gr=w.some(x=>!ENEMIES[x[0]].air);
@@ -643,6 +697,8 @@ function renderHUD(){
     ctx.fillStyle='#fff'; ctx.fillText('II',VW-45,40);
     ctx.textAlign='left';
   }
+  ctx.fillStyle='#7a4f22'; rr(VW-320,12,80,40,8); ctx.fill();
+  ctx.fillStyle='#fff'; ctx.textAlign='center'; ctx.fillText('Меню',VW-280,40); ctx.textAlign='left';
   // панель башен
   woodPanel(0,VH-90,VW,90,0);
   const kinds=Object.keys(TOWERS);
@@ -739,6 +795,7 @@ function renderHelp(){
     '  ⬤ Зенитка — бьёт группу летающих (15)',
     '  ⬤ Ледяная — замедляет всех в радиусе (20)',
     '  ⬤ Барабан — аура, ускоряет стрельбу соседних башен (25)',
+    '  ⬤ Тесла — молнии бьют до 10 врагов в зоне постоянно (35)',
     '',
     'Перед волной видно, кого ждать: наземных или летающих.',
     'Кнопка «2x» ускоряет игру, «II» — пауза.',
@@ -772,7 +829,7 @@ function renderLose(){
   if(game.endless){
     const prog=JSON.parse(localStorage.getItem('bashenki')||'{}');
     ctx.fillStyle='#ffd040'; ctx.font='bold 24px sans-serif';
-    ctx.fillText('Вы дошли до раунда: '+game.round+'   Рекорд: '+(prog.best||0),VW/2,400);
+    ctx.fillText('Вы дошли до дня: '+game.round+'   Рекорд: '+(prog.best||0),VW/2,400);
   }
   woodPanel(VW/2-260,440,240,64,12);
   ctx.fillStyle='rgba(64,160,64,.4)'; rr(VW/2-260,440,240,64,12); ctx.fill();
@@ -873,7 +930,8 @@ canvas.addEventListener('pointerdown',ev=>{
   }
 });
 function g_spawningBtn(p){
-  if(!game.spawning&&game.wave<game.L.waves.length){
+  if(p.x>VW-320&&p.x<VW-240&&p.y>12&&p.y<52){state='menu';speed=1;return false;}
+  if(!game.spawning&&game.wave<(game.endless?game.roundWaves:game.L.waves.length)){
     if(p.x>VW-150&&p.x<VW-80&&p.y>12&&p.y<52){speed=speed===1?2:1;return false;}
     if(p.x>VW-70&&p.x<VW-20&&p.y>12&&p.y<52){speed=speed===0?1:0;return false;}
   }
