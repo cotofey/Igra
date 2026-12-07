@@ -1,0 +1,6 @@
+{
+  "appId": "ru.alawar.towers.remake",
+  "appName": "Башенки",
+  "webDir": "www",
+  "android": { "allowMixedContent": false }
+}

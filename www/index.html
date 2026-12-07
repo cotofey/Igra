@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Башенки</title>
+<style>
+  html,body{margin:0;padding:0;background:#1a2a1a;height:100%;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none}
+  #game{display:block;margin:0 auto;background:#000}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<script>
+"use strict";
+// ==================== БАШЕНКИ (по мотивам Alawar Towers) ====================
+const VW=1280, VH=720;
+const canvas=document.getElementById('game'), ctx=canvas.getContext('2d');
+let scale=1, offX=0, offY=0;
+function resize(){
+  const dpr=Math.min(window.devicePixelRatio||1,2);
+  const ww=window.innerWidth, wh=window.innerHeight;
+  scale=Math.min(ww/VW, wh/VH);
+  canvas.width=VW*scale*dpr; canvas.height=VH*scale*dpr;
+  canvas.style.width=VW*scale+'px'; canvas.style.height=VH*scale+'px';
+  ctx.setTransform(scale*dpr,0,0,scale*dpr,0,0);
+}
+window.addEventListener('resize',resize); resize();
+
+// ---------- звук ----------
+let AC=null;
+function sfx(type){
+  try{
+    if(!AC) AC=new (window.AudioContext||window.webkitAudioContext)();
+    if(AC.state==='suspended') AC.resume();
+    const o=AC.createOscillator(), g=AC.createGain();
+    o.connect(g); g.connect(AC.destination);
+    const t=AC.currentTime;
+    if(type==='shoot'){o.frequency.setValueAtTime(600,t);o.frequency.exponentialRampToValueAtTime(200,t+.08);g.gain.setValueAtTime(.05,t);g.gain.exponentialRampToValueAtTime(.001,t+.08);o.start(t);o.stop(t+.09);}
+    else if(type==='boom'){o.type='sawtooth';o.frequency.setValueAtTime(150,t);o.frequency.exponentialRampToValueAtTime(40,t+.2);g.gain.setValueAtTime(.08,t);g.gain.exponentialRampToValueAtTime(.001,t+.2);o.start(t);o.stop(t+.21);}
+    else if(type==='coin'){o.frequency.setValueAtTime(900,t);o.frequency.setValueAtTime(1300,t+.06);g.gain.setValueAtTime(.05,t);g.gain.exponentialRampToValueAtTime(.001,t+.12);o.start(t);o.stop(t+.13);}
+    else if(type==='lose'){o.type='triangle';o.frequency.setValueAtTime(300,t);o.frequency.exponentialRampToValueAtTime(80,t+.5);g.gain.setValueAtTime(.1,t);g.gain.exponentialRampToValueAtTime(.001,t+.5);o.start(t);o.stop(t+.51);}
+    else if(type==='win'){[523,659,784,1047].forEach((f,i)=>{const o2=AC.createOscillator(),g2=AC.createGain();o2.connect(g2);g2.connect(AC.destination);o2.frequency.value=f;g2.gain.setValueAtTime(.06,t+i*.12);g2.gain.exponentialRampToValueAtTime(.001,t+i*.12+.25);o2.start(t+i*.12);o2.stop(t+i*.12+.26);});}
+  }catch(e){}
+}
+
+// ---------- башни ----------
+const TOWERS={
+  simple:{name:'Башня',cost:10,color:'#8b6f47',range:150,rate:.8,dmg:12,air:true,desc:'Дальний бой, одна цель'},
+  ground:{name:'Катапульта',cost:15,color:'#b03030',range:110,rate:1.4,dmg:8,air:false,splash:60,desc:'Бьёт группу, только земля'},
+  air:{name:'Зенитка',cost:15,color:'#3060c0',range:120,rate:1.0,dmg:7,air:true,airOnly:true,multi:3,desc:'Бьёт группу летающих'},
+  slow:{name:'Ледяная',cost:20,color:'#40b0d0',range:130,rate:1.5,dmg:4,air:true,slow:.5,slowT:2,desc:'Замедляет врагов'},
+  speed:{name:'Барабан',cost:25,color:'#d0a020',range:140,rate:99,dmg:0,air:true,aura:1.6,desc:'Ускоряет соседние башни'}
+};
+const UPGRADE=[0,12,20]; // доплата за ур.2, ур.3
+function towerStats(kind,lvl){
+  const b=TOWERS[kind], m=1+(lvl-1)*.4;
+  return {range:b.range*(1+(lvl-1)*.15), rate:b.rate/(1+(lvl-1)*.35), dmg:Math.round(b.dmg*m),
+    splash:b.splash?b.splash*(1+(lvl-1)*.2):0, multi:b.multi?b.multi+lvl-1:0,
+    slow:b.slow?Math.min(.8,b.slow+(lvl-1)*.12):0, slowT:b.slowT||0,
+    aura:b.aura?b.aura+(lvl-1)*.3:0, air:b.air, airOnly:b.airOnly, cost:b.cost, color:b.color, name:b.name};
+}
+
+// ---------- враги ----------
+const ENEMIES={
+  slime:{hp:30,speed:55,bounty:4,r:11,color:'#70c040',air:false,name:'Слизень'},
+  beetle:{hp:55,speed:45,bounty:6,r:12,color:'#a07030',air:false,name:'Жук'},
+  spider:{hp:40,speed:75,bounty:6,r:10,color:'#8040a0',air:false,name:'Паук'},
+  bat:{hp:35,speed:80,bounty:6,r:10,color:'#6060b0',air:true,name:'Мышь'},
+  wasp:{hp:50,speed:95,bounty:8,r:9,color:'#d0b030',air:true,name:'Оса'},
+  ogre:{hp:220,speed:32,bounty:25,r:17,color:'#c05050',air:false,boss:true,name:'Огр'},
+  wyvern:{hp:260,speed:55,bounty:30,r:16,color:'#40c090',air:true,boss:true,name:'Виверна'}
+};
+
+// ---------- уровни ----------
+// пути — опорные точки; каждая волна: [тип, количество, интервал, множитель hp]
+const LEVELS=[
+ {name:'Луг',path:[[ -40,140],[300,140],[300,420],[700,420],[700,180],[1060,180],[1060,560],[1330,560]],
+  waves:[[['slime',6,1.6,1]],[['slime',8,1.2,1.1]],[['slime',6,1,1.2],['beetle',4,1.4,1]]]},
+ {name:'Ручей',path:[[-40,600],[260,600],[260,320],[560,320],[560,600],[900,600],[900,200],[1200,200],[1200,420],[1330,420]],
+  waves:[[['beetle',6,1.3,1]],[['slime',8,1,1.1],['bat',4,1.2,1]],[['beetle',8,1,1.2],['bat',5,1.1,1]],[['spider',6,1,1.2],['bat',6,1,1.1]]]},
+ {name:'Холмы',path:[[-40,100],[400,100],[400,360],[180,360],[180,620],[820,620],[820,300],[560,300],[560,120],[1100,120],[1100,500],[1330,500]],
+  waves:[[['spider',8,1,1.1]],[['beetle',10,.9,1.2],['bat',6,1,1.2]],[['slime',12,.7,1.3],['wasp',5,.9,1.1]],[['ogre',1,1,1.2],['beetle',8,.9,1.2]]]},
+ {name:'Озеро',path:[[-40,360],[200,360],[200,140],[520,140],[520,400],[840,400],[840,140],[1160,140],[1160,600],[400,600],[400,470],[-40,470]],
+  waves:[[['bat',10,.9,1.1]],[['wasp',8,.9,1.2],['spider',6,.9,1.2]],[['beetle',12,.8,1.3],['bat',8,.9,1.2]],[['wyvern',1,1,1.15],['wasp',8,.9,1.2]],[['ogre',2,6,1.2],['spider',8,.8,1.3]]]},
+ {name:'Каньон',path:[[-40,80],[200,80],[200,560],[520,560],[520,200],[840,200],[840,600],[1120,600],[1120,300],[1330,300]],
+  waves:[[['beetle',12,.8,1.3]],[['spider',12,.8,1.3],['bat',8,.8,1.3]],[['wasp',12,.8,1.3],['ogre',1,1,1.4]],[['slime',20,.5,1.4],['wyvern',1,1,1.2]],[['ogre',2,5,1.3],['beetle',12,.7,1.4],['bat',10,.7,1.4]]]},
+ {name:'Лес',path:[[-40,500],[300,500],[300,180],[640,180],[640,540],[980,540],[980,220],[1330,220]],
+  waves:[[['spider',14,.8,1.4]],[['bat',16,.7,1.4],['ogre',1,1,1.5]],[['beetle',18,.7,1.5],['wasp',10,.8,1.4]],[['wyvern',2,8,1.3],['spider',12,.7,1.5]],[['ogre',3,7,1.4],['wasp',14,.7,1.5],['slime',16,.6,1.5]]]},
+ {name:'Пустошь',path:[[-40,200],[340,200],[340,560],[640,560],[640,140],[940,140],[940,560],[1330,560]],
+  waves:[[['beetle',18,.7,1.6],['bat',10,.7,1.5]],[['ogre',2,6,1.6],['spider',14,.7,1.6]],[['wasp',18,.6,1.6],['wyvern',2,8,1.4]],[['slime',24,.5,1.7],['ogre',2,6,1.6],['bat',14,.6,1.6]],[['ogre',3,5,1.6],['wyvern',3,7,1.5],['beetle',16,.6,1.7]]]},
+ {name:'Горы',path:[[-40,640],[240,640],[240,300],[560,300],[560,640],[900,640],[900,240],[1240,240],[1240,560],[1330,560]],
+  waves:[[['spider',18,.6,1.7],['wasp',12,.6,1.7]],[['ogre',3,5,1.7],['bat',16,.6,1.7]],[['wyvern',3,6,1.6],['beetle',18,.6,1.8]],[['slime',26,.4,1.8],['wasp',16,.5,1.8],['ogre',2,5,1.8]],[['ogre',4,5,1.7],['wyvern',4,6,1.6],['spider',16,.5,1.8]]]},
+ {name:'Болото',path:[[-40,120],[180,120],[180,420],[440,420],[440,140],[760,140],[760,480],[1020,480],[1020,160],[1330,160]],
+  waves:[[['beetle',22,.5,1.9],['wasp',14,.5,1.9]],[['ogre',3,5,1.9],['wyvern',3,6,1.8],['spider',16,.5,1.9]],[['slime',30,.4,2],['bat',20,.5,1.9]],[['ogre',4,4,1.9],['wasp',20,.5,2],['beetle',20,.5,2]],[['wyvern',4,5,1.9],['ogre',4,4,2],['spider',18,.4,2]]]},
+ {name:'Наш город!',path:[[-40,400],[300,400],[300,140],[560,140],[560,560],[860,560],[860,220],[1120,220],[1120,460],[1330,460]],
+  waves:[[['ogre',3,4,2],['wyvern',2,6,2],['spider',14,.5,2]],[['beetle',24,.4,2.1],['wasp',18,.4,2.1],['bat',18,.4,2.1]],[['ogre',4,4,2.1],['wyvern',4,5,2.1],['slime',24,.4,2.2]],[['ogre',5,4,2.2],['wyvern',5,5,2.2],['wasp',20,.4,2.2],['spider',20,.4,2.2]],[['ogre',6,4,2.3],['wyvern',6,5,2.3],['beetle',24,.4,2.3],['bat',20,.4,2.3]]]}
+];
+
+// ---------- состояние ----------
+const CELL=48;
+let state='menu'; // menu, levels, play, win, lose, help
+let levelIdx=0, game=null, selectedShop=null, selectedTower=null, speed=1;
+
+function newGame(idx){
+  const L=LEVELS[idx];
+  return {
+    L, money:110, girls:5, wave:0, waveT:5, spawning:false, spawnQ:[], enemies:[], towers:[], bullets:[], parts:[], floats:[],
+    kills:0, time:0, over:false, path:L.path, airPath:[[L.path[0][0],L.path[0][1]-200],[L.path[L.path.length-1][0],L.path[L.path.length-1][1]-200]],
+    city:L.path[L.path.length-1], start:L.path[0]
+  };
+}
+function pathLen(p){let l=0;for(let i=1;i<p.length;i++)l+=Math.hypot(p[i][0]-p[i-1][0],p[i][1]-p[i-1][1]);return l;}
+function pointAt(p,d){
+  for(let i=1;i<p.length;i++){
+    const seg=Math.hypot(p[i][0]-p[i-1][0],p[i][1]-p[i-1][1]);
+    if(d<=seg)return {x:p[i-1][0]+(p[i][0]-p[i-1][0])*d/seg, y:p[i-1][1]+(p[i][1]-p[i-1][1])*d/seg};
+    d-=seg;
+  }
+  return {x:p[p.length-1][0],y:p[p.length-1][1]};
+}
+
+// ---------- рисование ----------
+function rr(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
+function drawBG(L,t){
+  const g=ctx.createLinearGradient(0,0,0,VH);
+  g.addColorStop(0,'#87c8f0'); g.addColorStop(1,'#b8e0a0');
+  ctx.fillStyle=g; ctx.fillRect(0,0,VW,VH);
+  ctx.fillStyle='rgba(255,255,255,.8)';
+  for(let i=0;i<5;i++){const x=(t*12+i*300)%(VW+200)-100, y=60+i*70; ctx.beginPath();ctx.ellipse(x,y,55,18,0,0,7);ctx.ellipse(x+40,y-10,40,15,0,0,7);ctx.fill();}
+  ctx.fillStyle='#7cb85c'; ctx.fillRect(0,0,VW,VH);
+  ctx.fillStyle='#6ba850';
+  for(let i=0;i<14;i++){const x=(i*173+90)%VW,y=(i*233+140)%VH; ctx.beginPath();ctx.ellipse(x,y,60+((i*37)%50),30+((i*23)%30),0,0,7);ctx.fill();}
+}
+function drawRoad(p){
+  ctx.lineCap='round'; ctx.lineJoin='round';
+  ctx.strokeStyle='#c8a468'; ctx.lineWidth=52;
+  ctx.beginPath(); ctx.moveTo(p[0][0],p[0][1]); for(let i=1;i<p.length;i++)ctx.lineTo(p[i][0],p[i][1]); ctx.stroke();
+  ctx.strokeStyle='#e0c090'; ctx.lineWidth=40;
+  ctx.beginPath(); ctx.moveTo(p[0][0],p[0][1]); for(let i=1;i<p.length;i++)ctx.lineTo(p[i][0],p[i][1]); ctx.stroke();
+  ctx.strokeStyle='rgba(255,255,255,.25)'; ctx.lineWidth=3; ctx.setLineDash([16,22]);
+  ctx.beginPath(); ctx.moveTo(p[0][0],p[0][1]); for(let i=1;i<p.length;i++)ctx.lineTo(p[i][0],p[i][1]); ctx.stroke();
+  ctx.setLineDash([]);
+}
+function drawCity(x,y){
+  ctx.fillStyle='#d05050'; rr(x-60,y-90,120,90,8); ctx.fill();
+  ctx.fillStyle='#f0e0c0'; rr(x-70,y-10,140,20,5); ctx.fill();
+  ctx.fillStyle='#b04040'; ctx.beginPath();ctx.moveTo(x-70,y-90);ctx.lineTo(x,y-140);ctx.lineTo(x+70,y-90);ctx.fill();
+  ctx.fillStyle='#60c0f0'; ctx.fillRect(x-38,y-70,24,26); ctx.fillRect(x+14,y-70,24,26); ctx.fillRect(x-12,y-40,24,26);
+  ctx.fillStyle='#7a4a20'; ctx.fillRect(x-10,y-30,20,40);
+}
+function drawTower(t){
+  const st=towerStats(t.kind,t.lvl);
+  ctx.fillStyle='rgba(0,0,0,.2)'; ctx.beginPath();ctx.ellipse(t.x,t.y+16,20,8,0,0,7);ctx.fill();
+  ctx.fillStyle='#9a8060'; rr(t.x-14,t.y-10,28,26,4); ctx.fill();
+  ctx.fillStyle=st.color; ctx.beginPath();ctx.arc(t.x,t.y-14,13,0,7);ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,.35)'; ctx.beginPath();ctx.arc(t.x-4,t.y-18,5,0,7);ctx.fill();
+  for(let i=0;i<t.lvl-1;i++){ctx.fillStyle='#ffd040';ctx.beginPath();ctx.arc(t.x-8+i*8,t.y+21,3,0,7);ctx.fill();}
+  if(st.aura){ctx.strokeStyle='rgba(240,200,60,.4)';ctx.lineWidth=3;ctx.beginPath();ctx.arc(t.x,t.y-6,st.range,0,7);ctx.stroke();}
+  if(selectedTower===t){ctx.strokeStyle='#fff';ctx.lineWidth=2.5;ctx.setLineDash([8,6]);ctx.beginPath();ctx.arc(t.x,t.y-6,st.range,0,7);ctx.stroke();ctx.setLineDash([]);}
+  if(st.slow){ctx.strokeStyle='rgba(80,190,220,.35)';ctx.lineWidth=2;ctx.beginPath();ctx.arc(t.x,t.y-6,st.range,0,7);ctx.stroke();}
+}
+function drawEnemy(e){
+  ctx.fillStyle='rgba(0,0,0,.25)'; ctx.beginPath();ctx.ellipse(e.x,e.y+e.r*.8,e.r,e.r*.35,0,0,7);ctx.fill();
+  if(e.air){ctx.strokeStyle='rgba(255,255,255,.7)';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(e.x-e.r*1.4,e.y+4);ctx.lineTo(e.x,e.y-e.r);ctx.lineTo(e.x+e.r*1.4,e.y+4);ctx.stroke();}
+  ctx.fillStyle=e.color; ctx.beginPath();ctx.arc(e.x,e.y,e.r,0,7);ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,.4)'; ctx.beginPath();ctx.arc(e.x-e.r*.3,e.y-e.r*.3,e.r*.35,0,7);ctx.fill();
+  ctx.fillStyle='#222'; ctx.fillRect(e.x-e.r*.45,e.y-2,3,3); ctx.fillRect(e.x+e.r*.15,e.y-2,3,3);
+  const w=e.r*2, hp=e.hp/e.maxhp;
+  ctx.fillStyle='rgba(0,0,0,.5)'; ctx.fillRect(e.x-e.r,e.y-e.r-9,w,5);
+  ctx.fillStyle=hp>.5?'#60d040':hp>.25?'#e0c030':'#e05040'; ctx.fillRect(e.x-e.r,e.y-e.r-9,w*hp,5);
+}
+function drawGirl(x,y,i,t){
+  const bob=Math.sin(t*4+i)*2;
+  ctx.fillStyle='#e0b090'; ctx.beginPath();ctx.arc(x,y-26+bob,7,0,7);ctx.fill();
+  ctx.fillStyle=['#e05090','#e0a030','#50a0e0','#80c040','#b060d0'][i%5];
+  ctx.beginPath();ctx.moveTo(x-8,y+2+bob);ctx.lineTo(x+8,y+2+bob);ctx.lineTo(x,y-20+bob);ctx.closePath();ctx.fill();
+}
+
+// ---------- игровой цикл ----------
+function startWave(g){
+  const w=g.L.waves[g.wave]; if(!w)return;
+  g.spawnQ=[];
+  for(const [kind,count,interval,hpm] of w)
+    for(let i=0;i<count;i++) g.spawnQ.push({t:i*interval,kind,hpm,order:g.spawnQ.length});
+  g.spawnQ.sort((a,b)=>a.t-b.t);
+  g.wave++; g.spawning=true; g.spawnClock=0;
+}
+function fireAt(g,t,st,target){
+  if(st.dmg<=0)return;
+  g.bullets.push({x:t.x,y:t.y-20,tx:target,tg:target,dmg:st.dmg,splash:st.splash,slow:st.slow,slowT:st.slowT,sp:520,color:st.color,air:st.airOnly||st.air});
+  sfx('shoot');
+}
+function damage(g,e,dmg){
+  e.hp-=dmg;
+  if(e.hp<=0&&!e.dead){
+    e.dead=true; g.money+=e.bounty; g.kills++;
+    g.floats.push({x:e.x,y:e.y-14,txt:'+'+e.bounty,t:0,color:'#ffd040'});
+    for(let i=0;i<8;i++)g.parts.push({x:e.x,y:e.y,vx:(Math.random()-.5)*160,vy:(Math.random()-.5)*160-60,t:0,c:e.color});
+    sfx('coin');
+  }
+}
+function update(dt){
+  if(state!=='play'||!game||game.over)return;
+  const g=game;
+  g.time+=dt;
+  // спавн
+  if(!g.spawning){
+    g.waveT-=dt;
+    if(g.waveT<=0) startWave(g);
+  } else {
+    g.spawnClock+=dt;
+    while(g.spawnQ.length&&g.spawnQ[0].t<=g.spawnClock){
+      const s=g.spawnQ.shift(), b=ENEMIES[s.kind];
+      const hp=Math.round(b.hp*s.hpm);
+      if(b.air) g.enemies.push({kind:s.kind,x:g.airPath[0][0],y:g.airPath[0][1],hp,maxhp:hp,speed:b.speed,bounty:b.bounty,r:b.r,color:b.color,air:true,dist:0,slow:0,slowT:0});
+      else g.enemies.push({kind:s.kind,x:g.start[0],y:g.start[1],hp,maxhp:hp,speed:b.speed,bounty:b.bounty,r:b.r,color:b.color,air:false,dist:0,slow:0,slowT:0});
+    }
+    if(!g.spawnQ.length){g.spawning=false; g.waveT=(g.wave<g.L.waves.length)?14:0;}
+  }
+  // враги
+  for(const e of g.enemies){
+    if(e.dead)continue;
+    if(e.slowT>0){e.slowT-=dt;} else e.slow=0;
+    e.dist+=e.speed*(1-e.slow)*dt;
+    const p=e.air?g.airPath:g.path;
+    const total=pathLen(p);
+    if(e.dist>=total){
+      e.dead=true;
+      if(!e.air){ g.girls--; g.floats.push({x:VW/2,y:120,txt:'Монстр утащил девочку!',t:0,color:'#ff5050'}); sfx('lose');
+        if(g.girls<=0){g.over=true;state='lose';} }
+    } else {
+      const pt=pointAt(p,e.dist); e.x=pt.x; e.y=pt.y+(e.air?Math.sin(g.time*3+e.dist)*10:0);
+    }
+  }
+  g.enemies=g.enemies.filter(e=>!e.dead);
+  // башни
+  for(const t of g.towers){
+    const st=towerStats(t.kind,t.lvl);
+    if(t.cd>0)t.cd-=dt;
+    if(st.aura)continue;
+    if(t.cd<=0){
+      const targets=g.enemies.filter(e=>Math.hypot(e.x-t.x,e.y-t.y)<=st.range&&(st.airOnly?e.air:!(!st.air&&e.air)));
+      if(targets.length){
+        if(st.multi){ targets.slice(0,st.multi).forEach(e=>fireAt(g,t,st,e)); }
+        else{ targets.sort((a,b)=>b.dist-a.dist); fireAt(g,t,st,targets[0]); }
+        t.cd=st.rate/(t.auraMul||1);
+      }
+    }
+  }
+  // аура скорости
+  for(const t of g.towers){ t.auraMul=1;
+    const st=towerStats(t.kind,t.lvl);
+    if(st.aura){ for(const o of g.towers){ if(o!==t&&Math.hypot(o.x-t.x,o.y-t.y)<=st.range) o.auraMul=Math.max(o.auraMul||1,st.aura); } }
+  }
+  // пули
+  for(const b of g.bullets){
+    if(!b.tg||b.tg.dead){b.dead=true;continue;}
+    const dx=b.tg.x-b.x, dy=b.tg.y-b.y, d=Math.hypot(dx,dy);
+    if(d<12){
+      b.dead=true;
+      if(b.splash){ for(const e of g.enemies) if(Math.hypot(e.x-b.tg.x,e.y-b.tg.y)<=b.splash) {damage(g,e,b.dmg); if(b.slow){e.slow=Math.max(e.slow,b.slow);e.slowT=b.slowT;}} sfx('boom'); }
+      else{ damage(g,b.tg,b.dmg); if(b.slow){b.tg.slow=Math.max(b.tg.slow||0,b.slow);b.tg.slowT=b.slowT;} }
+    } else { b.x+=dx/d*b.sp*dt; b.y+=dy/d*b.sp*dt; }
+  }
+  g.bullets=g.bullets.filter(b=>!b.dead);
+  g.enemies=g.enemies.filter(e=>!e.dead);
+  for(const p of g.parts){p.t+=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=300*dt;}
+  g.parts=g.parts.filter(p=>p.t<.6);
+  for(const f of g.floats)f.t+=dt;
+  g.floats=g.floats.filter(f=>f.t<1.2);
+  // победа
+  if(!g.spawning&&g.wave>=g.L.waves.length&&!g.enemies.length&&!g.over){
+    g.over=true; state='win'; sfx('win');
+    const prog=JSON.parse(localStorage.getItem('bashenki')||'{}');
+    prog['l'+levelIdx]=Math.max(prog['l'+levelIdx]||0,g.girls*100+g.money); localStorage.setItem('bashenki',JSON.stringify(prog));
+  }
+}
+function render(){
+  ctx.clearRect(0,0,VW,VH);
+  if(state==='menu'){renderMenu();return;}
+  if(state==='levels'){renderLevels();return;}
+  if(state==='help'){renderHelp();return;}
+  const g=game;
+  drawBG(g.L,g.time); drawRoad(g.path); drawCity(g.city[0],g.city[1]);
+  // девочки у города
+  for(let i=0;i<g.girls;i++) drawGirl(g.city[0]-60+i*22,g.city[1]+26,i,g.time);
+  // сетка для постройки
+  if(selectedShop){
+    ctx.fillStyle='rgba(255,255,255,.12)';
+    for(let x=0;x<VW;x+=CELL)for(let y=0;y<VH-90;y+=CELL) ctx.fillRect(x+2,y+2,CELL-4,CELL-4);
+    const st=towerStats(selectedShop,1);
+    ctx.strokeStyle='rgba(255,255,255,.5)';ctx.lineWidth=2;ctx.setLineDash([6,6]);
+    ctx.beginPath();ctx.arc(mx,my,st.range,0,7);ctx.stroke();ctx.setLineDash([]);
+    ctx.fillStyle=st.color;ctx.globalAlpha=.6;ctx.beginPath();ctx.arc(mx,my,16,0,7);ctx.fill();ctx.globalAlpha=1;
+    const ok=canPlace(mx,my);
+    ctx.fillStyle=ok?'rgba(80,220,80,.5)':'rgba(220,60,60,.5)';
+    ctx.fillRect(Math.floor(mx/CELL)*CELL,Math.floor(my/CELL)*CELL,CELL,CELL);
+  }
+  const drawList=[...g.towers.map(t=>({y:t.y,d:()=>drawTower(t)})),...g.enemies.map(e=>({y:e.y,d:()=>drawEnemy(e)}))];
+  drawList.sort((a,b)=>a.y-b.y).forEach(o=>o.d());
+  for(const b of g.bullets){ctx.fillStyle=b.color;ctx.beginPath();ctx.arc(b.x,b.y,5,0,7);ctx.fill();}
+  for(const p of g.parts){ctx.globalAlpha=1-p.t/.6;ctx.fillStyle=p.c;ctx.fillRect(p.x-3,p.y-3,6,6);ctx.globalAlpha=1;}
+  ctx.font='bold 18px sans-serif';ctx.textAlign='center';
+  for(const f of g.floats){ctx.globalAlpha=1-f.t/1.2;ctx.fillStyle=f.color;ctx.fillText(f.txt,f.x,f.y-f.t*30);ctx.globalAlpha=1;}
+  renderHUD();
+  if(state==='win')renderWin();
+  if(state==='lose')renderLose();
+}
+
+// ---------- HUD ----------
+function renderHUD(){
+  const g=game;
+  ctx.fillStyle='rgba(20,30,20,.75)'; ctx.fillRect(0,0,VW,64);
+  ctx.textAlign='left'; ctx.font='bold 24px sans-serif';
+  ctx.fillStyle='#ffd040'; ctx.fillText('◉ '+g.money,20,42);
+  ctx.fillStyle='#ff80a0'; ctx.fillText('♥ '+g.girls,170,42);
+  ctx.fillStyle='#ffffff'; ctx.font='bold 20px sans-serif';
+  const waveNum=Math.min(g.wave+(g.spawning?0:1),g.L.waves.length);
+  ctx.fillText('Волна '+waveNum+'/'+g.L.waves.length+'  «'+g.L.name+'»',300,42);
+  if(!g.spawning&&g.wave<g.L.waves.length){
+    const w=g.L.waves[g.wave];
+    const air=w.some(x=>ENEMIES[x[0]].air), gr=w.some(x=>!ENEMIES[x[0]].air);
+    const hint=air&&gr?'Земля+Воздух':air?'Летающие!':'Наземные';
+    ctx.textAlign='right'; ctx.fillStyle='#a0e0ff';
+    ctx.fillText('Дальше: '+hint+' через '+Math.ceil(g.waveT)+'с',VW-170,42);
+    // кнопка скорости
+    ctx.fillStyle='#3060c0'; rr(VW-150,12,70,40,8); ctx.fill();
+    ctx.fillStyle='#fff'; ctx.textAlign='center'; ctx.fillText(speed+'x',VW-115,40);
+    ctx.fillStyle='#c04040'; rr(VW-70,12,50,40,8); ctx.fill();
+    ctx.fillStyle='#fff'; ctx.fillText('II',VW-45,40);
+    ctx.textAlign='left';
+  }
+  // панель башен
+  ctx.fillStyle='rgba(20,30,20,.85)'; ctx.fillRect(0,VH-90,VW,90);
+  const kinds=Object.keys(TOWERS);
+  kinds.forEach((k,i)=>{
+    const x=30+i*150, y=VH-45, t=TOWERS[k], afford=g.money>=t.cost;
+    ctx.fillStyle=selectedShop===k?'#407040':'#2a3a2a'; rr(x-55,y-32,110,64,10); ctx.fill();
+    if(selectedShop===k){ctx.strokeStyle='#80d080';ctx.lineWidth=3;rr(x-55,y-32,110,64,10);ctx.stroke();}
+    ctx.fillStyle=t.color; ctx.beginPath();ctx.arc(x-25,y,14,0,7);ctx.fill();
+    ctx.fillStyle=afford?'#fff':'#888'; ctx.font='bold 15px sans-serif'; ctx.textAlign='left';
+    ctx.fillText(t.name,x-4,y-6);
+    ctx.fillStyle=afford?'#ffd040':'#a07030'; ctx.fillText('◉ '+t.cost,x-4,y+16);
+  });
+  // продать/улучшить выбранную башню
+  if(selectedTower){
+    const t=selectedTower, st=towerStats(t.kind,t.lvl);
+    const upCost=UPGRADE[t.lvl];
+    ctx.fillStyle='rgba(10,20,10,.9)'; rr(VW/2-240,VH-250,480,120,12); ctx.fill();
+    ctx.textAlign='center'; ctx.fillStyle='#fff'; ctx.font='bold 18px sans-serif';
+    ctx.fillText(st.name+' ур.'+t.lvl+'  (Урон '+st.dmg+', Радиус '+Math.round(st.range)+')',VW/2,VH-215);
+    ctx.font='bold 22px sans-serif';
+    if(t.lvl<3){ ctx.fillStyle='#4080d0'; rr(VW/2-220,VH-195,200,44,10); ctx.fill();
+      ctx.fillStyle='#fff'; ctx.fillText('Улучшить ◉'+upCost,VW/2-120,VH-165); }
+    ctx.fillStyle='#c05050'; rr(VW/2+20,VH-195,200,44,10); ctx.fill();
+    ctx.fillStyle='#fff'; ctx.fillText('Снести +◉'+st.cost,VW/2+120,VH-165);
+  }
+}
+function renderMenu(){
+  const g=ctx.createLinearGradient(0,0,0,VH); g.addColorStop(0,'#2a4a8a');g.addColorStop(1,'#3a7a3a');
+  ctx.fillStyle=g;ctx.fillRect(0,0,VW,VH);
+  ctx.fillStyle='rgba(255,255,255,.95)';
+  for(let i=0;i<40;i++){const x=(i*197)%VW,y=(i*131)%(VH-100);ctx.fillRect(x,y,2.5,2.5);}
+  ctx.textAlign='center';
+  ctx.fillStyle='#ffe060'; ctx.font='bold 92px sans-serif';
+  ctx.shadowColor='#000';ctx.shadowBlur=14;
+  ctx.fillText('БАШЕНКИ',VW/2,190);
+  ctx.shadowBlur=0;
+  ctx.fillStyle='#fff'; ctx.font='24px sans-serif';
+  ctx.fillText('Защити девочек и город от монстров!',VW/2,250);
+  const bx=VW/2-160;
+  ctx.fillStyle='#40a040'; rr(bx,330,320,70,14); ctx.fill();
+  ctx.fillStyle='#fff'; ctx.font='bold 32px sans-serif'; ctx.fillText('ИГРАТЬ',VW/2,376);
+  ctx.fillStyle='#4070c0'; rr(bx,430,320,70,14); ctx.fill();
+  ctx.fillText('КАК ИГРАТЬ',VW/2,476);
+  drawCity(VW/2,640);
+  for(let i=0;i<5;i++)drawGirl(VW/2-70+i*35,665,i,performance.now()/1000);
+}
+function renderLevels(){
+  ctx.fillStyle='#22331f'; ctx.fillRect(0,0,VW,VH);
+  ctx.textAlign='center'; ctx.fillStyle='#fff'; ctx.font='bold 44px sans-serif';
+  ctx.fillText('Выбор уровня',VW/2,80);
+  const prog=JSON.parse(localStorage.getItem('bashenki')||'{}');
+  for(let i=0;i<LEVELS.length;i++){
+    const col=i%5, row=Math.floor(i/5);
+    const x=VW/2+(col-2)*180, y=200+row*180;
+    const unlocked=i===0||prog['l'+(i-1)]!==undefined;
+    ctx.fillStyle=unlocked?(prog['l'+i]?'#409040':'#4070b0'):'#555';
+    ctx.beginPath();ctx.arc(x,y,60,0,7);ctx.fill();
+    ctx.fillStyle='#fff'; ctx.font='bold 34px sans-serif';
+    ctx.fillText(unlocked?(i+1):'🔒',x,y+8);
+    ctx.font='bold 17px sans-serif';
+    ctx.fillText(LEVELS[i].name,x,y+95);
+    if(prog['l'+i]){ctx.fillStyle='#ffd040';ctx.font='15px sans-serif';ctx.fillText('очков: '+prog['l'+i],x,y+120);}
+  }
+  ctx.fillStyle='#4070c0'; rr(VW/2-100,VH-90,200,54,12); ctx.fill();
+  ctx.fillStyle='#fff'; ctx.font='bold 24px sans-serif'; ctx.fillText('В МЕНЮ',VW/2,VH-54);
+}
+function renderHelp(){
+  ctx.fillStyle='#22331f'; ctx.fillRect(0,0,VW,VH);
+  ctx.textAlign='left'; ctx.fillStyle='#fff'; ctx.font='bold 30px sans-serif';
+  ctx.fillText('Как играть',60,70);
+  ctx.font='19px sans-serif';
+  const lines=[
+    '• Монстры идут по дороге к городу, где сидят девочки.',
+    '• Строй башенки на траве: выбери башню внизу и тапни по полю.',
+    '• Каждый прорвавшийся монстр уносит одну девочку. Все девочки = проигрыш.',
+    '• За убитых монстров дают монеты. Башню можно улучшить (до 3 ур.)',
+    '  или снести с полным возвратом денег.',
+    '',
+    'Типы башен:',
+    '  ⬤ Башня — дальний бой по одной цели, земля+воздух (10 монет)',
+    '  ⬤ Катапульта — бьёт группу наземных, маленький радиус (15)',
+    '  ⬤ Зенитка — бьёт группу летающих (15)',
+    '  ⬤ Ледяная — замедляет всех в радиусе (20)',
+    '  ⬤ Барабан — аура, ускоряет стрельбу соседних башен (25)',
+    '',
+    'Перед волной видно, кого ждать: наземных или летающих.',
+    'Кнопка «2x» ускоряет игру, «II» — пауза.',
+    'Всего 10 уровней — защити город в каждом!'
+  ];
+  lines.forEach((l,i)=>{ctx.fillText(l,60,120+i*34);});
+  ctx.fillStyle='#4070c0'; rr(VW/2-100,VH-80,200,54,12); ctx.fill();
+  ctx.textAlign='center'; ctx.fillStyle='#fff'; ctx.font='bold 24px sans-serif'; ctx.fillText('НАЗАД',VW/2,VH-44);
+}
+function renderWin(){
+  ctx.fillStyle='rgba(0,40,0,.72)'; ctx.fillRect(0,0,VW,VH);
+  ctx.textAlign='center'; ctx.fillStyle='#80e080'; ctx.font='bold 64px sans-serif';
+  ctx.fillText('УРОВЕНЬ ПРОЙДЕН!',VW/2,280);
+  ctx.fillStyle='#fff'; ctx.font='26px sans-serif';
+  ctx.fillText('Девочек спасено: '+game.girls+'   Убито монстров: '+game.kills,VW/2,340);
+  ctx.fillStyle='#40a040'; rr(VW/2-260,420,240,64,12); ctx.fill();
+  ctx.fillStyle='#fff'; ctx.font='bold 28px sans-serif';
+  ctx.fillText(levelIdx<LEVELS.length-1?'ДАЛЬШЕ':'В МЕНЮ',VW/2-140,462);
+  ctx.fillStyle='#4070c0'; rr(VW/2+20,420,240,64,12); ctx.fill();
+  ctx.fillText('В МЕНЮ',VW/2+140,462);
+}
+function renderLose(){
+  ctx.fillStyle='rgba(60,0,0,.72)'; ctx.fillRect(0,0,VW,VH);
+  ctx.textAlign='center'; ctx.fillStyle='#ff7070'; ctx.font='bold 64px sans-serif';
+  ctx.fillText('МОНСТРЫ ПРОРВАЛИСЬ!',VW/2,300);
+  ctx.fillStyle='#fff'; ctx.font='26px sans-serif';
+  ctx.fillText('Все девочки утащены... Попробуй другую расстановку башен!',VW/2,360);
+  ctx.fillStyle='#40a040'; rr(VW/2-260,440,240,64,12); ctx.fill();
+  ctx.fillStyle='#fff'; ctx.font='bold 28px sans-serif'; ctx.fillText('ЗАНОВО',VW/2-140,482);
+  ctx.fillStyle='#4070c0'; rr(VW/2+20,440,240,64,12); ctx.fill(); ctx.fillText('В МЕНЮ',VW/2+140,482);
+}
+
+// ---------- ввод ----------
+let mx=0,my=0;
+function canPlace(x,y){
+  const cx=Math.floor(x/CELL)*CELL+CELL/2, cy=Math.floor(y/CELL)*CELL+CELL/2;
+  if(cy>VH-100||cx<0||cx>VW)return false;
+  if(game.towers.some(t=>Math.abs(t.x-cx)<CELL&&Math.abs(t.y-cy)<CELL))return false;
+  const p=game.path;
+  for(let d=0;d<pathLen(p);d+=8){const pt=pointAt(p,d);if(Math.hypot(pt.x-cx,pt.y-cy)<44)return false;}
+  if(Math.hypot(game.city[0]-cx,game.city[1]-cy)<90)return false;
+  return true;
+}
+function toGame(ev){
+  const r=canvas.getBoundingClientRect();
+  return {x:(ev.clientX-r.left)/scale, y:(ev.clientY-r.top)/scale};
+}
+canvas.addEventListener('pointerdown',ev=>{
+  ev.preventDefault();
+  const p=toGame(ev); mx=p.x; my=p.y;
+  if(AC&&AC.state==='suspended')AC.resume();
+  if(state==='menu'){
+    if(p.x>VW/2-160&&p.x<VW/2+160){
+      if(p.y>330&&p.y<400)state='levels';
+      else if(p.y>430&&p.y<500)state='help';
+    }
+    return;
+  }
+  if(state==='help'){ if(p.y>VH-80)state='menu'; return; }
+  if(state==='levels'){
+    for(let i=0;i<LEVELS.length;i++){
+      const col=i%5,row=Math.floor(i/5), x=VW/2+(col-2)*180, y=200+row*180;
+      if(Math.hypot(p.x-x,p.y-y)<60){
+        const prog=JSON.parse(localStorage.getItem('bashenki')||'{}');
+        if(i===0||prog['l'+(i-1)]!==undefined){levelIdx=i;game=newGame(i);state='play';selectedShop=null;selectedTower=null;speed=1;}
+        return;
+      }
+    }
+    if(p.x>VW/2-100&&p.x<VW/2+100&&p.y>VH-90)state='menu';
+    return;
+  }
+  if(state==='win'){
+    if(p.y>420&&p.y<484){
+      if(p.x>VW/2-260&&p.x<VW/2-20){ if(levelIdx<LEVELS.length-1){levelIdx++;game=newGame(levelIdx);state='play';} else state='menu'; }
+      else if(p.x>VW/2+20&&p.x<VW/2+260)state='menu';
+    }
+    return;
+  }
+  if(state==='lose'){
+    if(p.y>440&&p.y<504){
+      if(p.x>VW/2-260&&p.x<VW/2-20){game=newGame(levelIdx);state='play';selectedShop=null;selectedTower=null;speed=1;}
+      else if(p.x>VW/2+20&&p.x<VW/2+260)state='menu';
+    }
+    return;
+  }
+  // ==== play ====
+  if(!game||game.over)return;
+  // кнопки HUD
+  if(p.y<64&&!g_spawningBtn(p))return;
+  if(p.y>VH-64&&p.y<VH&&selectedTower){ // меню улучшения/сноса
+    if(p.x>VW/2-220&&p.x<VW/2-20&&p.y>VH-195&&p.y<VH-151){
+      const t=selectedTower, cost=UPGRADE[t.lvl];
+      if(t.lvl<3&&game.money>=cost){game.money-=cost;t.lvl++;sfx('coin');}
+      return;
+    }
+    if(p.x>VW/2+20&&p.x<VW/2+220&&p.y>VH-195&&p.y<VH-151){
+      const t=selectedTower; game.money+=towerStats(t.kind,t.lvl).cost;
+      game.towers=game.towers.filter(o=>o!==t); selectedTower=null; sfx('coin'); return;
+    }
+    selectedTower=null; return;
+  }
+  // панель башен
+  if(p.y>VH-90){
+    const kinds=Object.keys(TOWERS);
+    kinds.forEach((k,i)=>{const x=30+i*150; if(p.x>x-55&&p.x<x+55){selectedShop=selectedShop===k?null:k;selectedTower=null;}});
+    return;
+  }
+  // выбор существующей башни
+  const hit=game.towers.find(t=>Math.hypot(t.x-p.x,t.y-(p.y+10))<26);
+  if(hit){selectedTower=selectedTower===hit?null:hit;selectedShop=null;return;}
+  selectedTower=null;
+  // постройка
+  if(selectedShop){
+    const t=TOWERS[selectedShop];
+    if(game.money>=t.cost&&canPlace(p.x,p.y)){
+      game.money-=t.cost;
+      game.towers.push({kind:selectedShop,lvl:1,x:Math.floor(p.x/CELL)*CELL+CELL/2,y:Math.floor(p.y/CELL)*CELL+CELL/2,cd:0});
+      sfx('coin');
+      if(game.money<t.cost)selectedShop=null;
+    }
+  }
+});
+function g_spawningBtn(p){
+  if(!game.spawning&&game.wave<game.L.waves.length){
+    if(p.x>VW-150&&p.x<VW-80&&p.y>12&&p.y<52){speed=speed===1?2:1;return false;}
+    if(p.x>VW-70&&p.x<VW-20&&p.y>12&&p.y<52){speed=speed===0?1:0;return false;}
+  }
+  return true;
+}
+canvas.addEventListener('pointermove',ev=>{const p=toGame(ev);mx=p.x;my=p.y;});
+
+// ---------- цикл ----------
+let last=performance.now(), acc=0;
+function loop(now){
+  const raw=Math.min(.05,(now-last)/1000); last=now;
+  acc+=raw*speed;
+  while(acc>0){const dt=Math.min(acc,1/60);update(dt);acc-=dt;}
+  render();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
