@@ -110,7 +110,7 @@ function newGame(idx){
   const L=LEVELS[idx];
   const g={
     L, weather:L.weather||(idx>=3?WEATHERS[idx%6]:'sun'), squad:[], squadCd:0, flash:0, charged:0, money:110, girls:5, wave:0, waveT:5, spawning:false, spawnQ:[], enemies:[], towers:[], bullets:[], parts:[], floats:[],
-    kills:0, time:0, over:false, path:L.path, trees:makeTrees(L.path,idx), bolts:[], ruins:[], endless:false, round:1, roundWaves:5, seed:(Math.random()*1e9)|0, airPath:[[L.path[0][0],L.path[0][1]-200],[L.path[L.path.length-1][0],L.path[L.path.length-1][1]-200]],
+    kills:0, time:0, over:false, path:L.path, trees:makeTrees(L.path,idx), bolts:[], ruins:[], coins:[], magnetCd:0, endless:false, round:1, roundWaves:5, seed:(Math.random()*1e9)|0, airPath:[[L.path[0][0],L.path[0][1]-200],[L.path[L.path.length-1][0],L.path[L.path.length-1][1]-200]],
     city:[Math.min(L.path[L.path.length-1][0],VW-120),Math.min(L.path[L.path.length-1][1],VH-150)], start:L.path[0]
   };
   setRiver(g);
@@ -740,6 +740,7 @@ function nextRound(g){
   g.trees=makeTrees(g.path,g.round*7919+g.seed%100000);
   setRiver(g);
   g.weather=WEATHERS[(g.round-1)%6];
+  for(const c of g.coins)g.money+=c.val; g.coins=[];
   g.squad=[]; g.squadCd=0; g.ruins=[];
   g.girls=Math.min(5,g.girls+1);
   g.floats.push({x:VW/2,y:VH/2-40,txt:'ДЕНЬ '+g.round+'!',t:0,color:'#ffd040'});
@@ -759,10 +760,17 @@ function fireAt(g,t,st,target){
   g.bullets.push({x:t.x,y:my,tx:target,tg:target,tx:target,tg:target,dmg:st.dmg,splash:st.splash,slow:st.slow,slowT:st.slowT,sp:520,color:st.color,air:st.airOnly||st.air});
   sfx('shoot');
 }
+function dropCoins(g,x,y,bounty){
+  const n=Math.min(3,Math.max(1,Math.round(bounty/4)));
+  for(let i=0;i<n;i++){
+    const a=Math.random()*6.28, sp=40+Math.random()*70;
+    g.coins.push({x,y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp*.6,t:0,val:Math.max(1,Math.round(bounty/n))});
+  }
+}
 function damage(g,e,dmg){
   e.hp-=dmg;
   if(e.hp<=0&&!e.dead){
-    e.dead=true; g.money+=e.bounty; g.kills++;
+    e.dead=true; g.kills++; dropCoins(g,e.x,e.y,e.bounty);
     g.floats.push({x:e.x,y:e.y-14,txt:'+'+e.bounty,t:0,color:'#ffd040'});
     for(let i=0;i<8;i++)g.parts.push({x:e.x,y:e.y,vx:(Math.random()-.5)*160,vy:(Math.random()-.5)*160-60,t:0,c:e.color});
     sfx('coin');
@@ -788,11 +796,11 @@ function update(dt){
   // погода
   if(g.weather==='heat'){
     for(const t of g.towers) t.hp=(t.hp===undefined?t.maxhp:t.hp)-3*dt;
-    g.towers=g.towers.filter(t=>{ if(t.hp<=0){ g.ruins.push({kind:t.kind,x:t.x,y:t.y}); g.floats.push({x:t.x,y:t.y-30,txt:'Башня сгорела на солнце!',t:0,color:'#ff8050'}); sfx('boom'); return false; } return true; });
+    g.towers=g.towers.filter(t=>{ if(t.hp<=0){ g.ruins.push({kind:t.kind,lvl:t.lvl,x:t.x,y:t.y}); g.floats.push({x:t.x,y:t.y-30,txt:'Башня сгорела на солнце!',t:0,color:'#ff8050'}); sfx('boom'); return false; } return true; });
   } else if(g.weather==='hail'){
     for(const e of g.enemies) if(!e.dead) damage(g,e,6*dt);
     for(const t of g.towers) t.hp=(t.hp===undefined?t.maxhp:t.hp)-2.5*dt;
-    g.towers=g.towers.filter(t=>{ if(t.hp<=0){ g.ruins.push({kind:t.kind,x:t.x,y:t.y}); g.floats.push({x:t.x,y:t.y-30,txt:'Башня разбита градом!',t:0,color:'#c0e8ff'}); sfx('boom'); return false; } return true; });
+    g.towers=g.towers.filter(t=>{ if(t.hp<=0){ g.ruins.push({kind:t.kind,lvl:t.lvl,x:t.x,y:t.y}); g.floats.push({x:t.x,y:t.y-30,txt:'Башня разбита градом!',t:0,color:'#c0e8ff'}); sfx('boom'); return false; } return true; });
   } else if(g.weather==='storm'){
     g.stormT=(g.stormT||0)+dt;
     if(g.stormT>6){ g.stormT=0; g.flash=.18; g.charged=4;
@@ -807,12 +815,11 @@ function update(dt){
     if(g.tornado){
       const T=g.tornado; T.t+=dt; T.x+=165*dt; T.y+=Math.sin(T.t*1.6)*26*dt;
       g.enemies=g.enemies.filter(e=>{
-        if(!e.dead&&Math.abs(e.x-T.x)<55&&e.y>T.y-160&&e.y<T.y+70){ e.dead=true; g.kills++; g.money+=e.bounty;
-          g.floats.push({x:e.x,y:e.y-14,txt:'+'+e.bounty,t:0,color:'#ffd040'});
+        if(!e.dead&&Math.abs(e.x-T.x)<55&&e.y>T.y-160&&e.y<T.y+70){ e.dead=true; g.kills++; dropCoins(g,e.x,e.y,e.bounty);
           for(let i=0;i<8;i++)g.parts.push({x:e.x,y:e.y,vx:(Math.random()-.5)*160,vy:(Math.random()-.5)*160-60,t:0,c:e.color});
           sfx('coin'); return false; } return true; });
       g.towers=g.towers.filter(t=>{
-        if(Math.hypot(t.x-T.x,t.y+10-T.y)<60){ g.ruins.push({kind:t.kind,x:t.x,y:t.y});
+        if(Math.hypot(t.x-T.x,t.y+10-T.y)<60){ g.ruins.push({kind:t.kind,lvl:t.lvl,x:t.x,y:t.y});
           g.floats.push({x:t.x,y:t.y-30,txt:'Башня разрушена!',t:0,color:'#ff8050'}); sfx('boom');
           if(selectedTower===t)selectedTower=null; return false; } return true; });
       if(T.x>VW+90)g.tornado=null;
@@ -821,6 +828,9 @@ function update(dt){
   if(g.flash>0)g.flash-=dt;
   if(g.charged>0)g.charged-=dt;
   g.squadCd=Math.max(0,(g.squadCd||0)-dt);
+  g.magnetCd=Math.max(0,(g.magnetCd||0)-dt);
+  for(const c of g.coins){ c.t+=dt; if(c.t<.5){ c.x+=c.vx*dt; c.y+=c.vy*dt; c.vx*=Math.max(0,1-3*dt); c.vy*=Math.max(0,1-3*dt); } }
+  if(g.coins.length>60){ g.coins.sort((a,b)=>a.t-b.t); while(g.coins.length>60)g.money+=g.coins.shift().val; }
   for(const u of g.squad){
     u.dist-=55*dt; u.atk=(u.atk||0)-dt;
     if(u.atk<=0){ u.atk=.4; for(const e of g.enemies) if(Math.abs(e.dist-u.dist)<30&&Math.hypot(e.x-u.x,e.y-u.y)<46) damage(g,e,10); }
@@ -926,6 +936,13 @@ function render(){
   }
   const drawList=[...g.trees.map(tr=>({y:tr.y,d:()=>drawTree(tr,g.time)})),...(g.ruins||[]).map(r=>({y:r.y,d:()=>drawRuin(r)})),...g.towers.map(t=>({y:t.y,d:()=>drawTower(t)})),...(g.squad||[]).map(u=>({y:u.y,d:()=>drawUnit(u)})),...g.enemies.map(e=>({y:e.y,d:()=>drawEnemy(e)}))];
   drawList.sort((a,b)=>a.y-b.y).forEach(o=>o.d());
+  for(const c of g.coins){
+    const bo=Math.sin(c.t*5)*2;
+    ctx.fillStyle='rgba(0,0,0,.15)'; ctx.beginPath();ctx.ellipse(c.x,c.y+3,7,3,0,0,7);ctx.fill();
+    ctx.fillStyle='#ffd23e'; ctx.beginPath();ctx.arc(c.x,c.y-4+bo,6,0,7);ctx.fill();
+    ctx.strokeStyle='#c89020'; ctx.lineWidth=1.5; ctx.beginPath();ctx.arc(c.x,c.y-4+bo,6,0,7);ctx.stroke();
+    ctx.fillStyle='#fff0a0'; ctx.beginPath();ctx.arc(c.x-2,c.y-6+bo,2,0,7);ctx.fill();
+  }
   for(const b of g.bullets){ctx.fillStyle=b.color;ctx.beginPath();ctx.arc(b.x,b.y,5,0,7);ctx.fill();}
   for(const b of g.bolts){
     const ex=b.tg&&!b.tg.dead?b.tg.x:b.x2, ey=b.tg&&!b.tg.dead?b.tg.y:b.y2;
@@ -1012,7 +1029,14 @@ function renderHUD(){
   woodPanel(0,0,VW,64,0);
   ctx.textAlign='left';
   txtO('◉ '+g.money,20,42,24,'#ffd040','left');
-  txtO('♥ '+g.girls,170,42,24,'#ff80a0','left');
+  const mReady=(g.magnetCd||0)<=0;
+  ctx.fillStyle=mReady?'#8a5a2b':'#5a4a3a'; rr(118,12,52,40,8); ctx.fill();
+  ctx.strokeStyle='#d0a040'; ctx.lineWidth=4;
+  ctx.beginPath(); ctx.arc(144,28,10,Math.PI,0); ctx.stroke();
+  ctx.fillStyle='#d0a040'; ctx.fillRect(132,28,6,10); ctx.fillRect(150,28,6,10);
+  if(!mReady){ ctx.fillStyle='rgba(0,0,0,.45)'; rr(118,12,52,40,8); ctx.fill();
+    ctx.fillStyle='#fff'; ctx.textAlign='center'; ctx.fillText(Math.ceil(g.magnetCd),144,40); ctx.textAlign='left'; }
+  txtO('♥ '+g.girls,192,42,24,'#ff80a0','left');
   const wMax=g.endless?g.roundWaves:g.L.waves.length;
   const waveNum=Math.min(g.wave+(g.spawning?0:1),wMax);
   const wTxt=g.endless?('День '+g.round+'   Волна '+waveNum+'/'+wMax):('Волна '+waveNum+'/'+wMax+'  «'+g.L.name+'»');
@@ -1531,6 +1555,13 @@ canvas.addEventListener('pointerdown',ev=>{
     return;
   }
   if(p.y<64&&!g_spawningBtn(p))return;
+  const csum=game.coins.reduce((a,c)=>Math.hypot(c.x-p.x,c.y-p.y)<32?a+c.val:a,0);
+  if(csum>0){ game.coins=game.coins.filter(c=>Math.hypot(c.x-p.x,c.y-p.y)>=32);
+    game.money+=csum; sfx('coin'); game.floats.push({x:p.x,y:p.y-12,txt:'+'+csum,t:0,color:'#ffd040'}); return; }
+  const ri=game.ruins.findIndex(r=>Math.hypot(r.x-p.x,r.y-(p.y+10))<26);
+  if(ri>=0){ const r=game.ruins[ri], v=Math.floor((TOWERS[r.kind].cost+(r.lvl>1?UPGRADE.slice(1,r.lvl).reduce((a,b)=>a+b,0):0))/2);
+    game.money+=v; game.ruins.splice(ri,1); sfx('boom');
+    game.floats.push({x:r.x,y:r.y-20,txt:'+'+v,t:0,color:'#ffd040'}); return; }
   if(selectedTower&&p.x>VW/2-240&&p.x<VW/2+240&&p.y>VH-282&&p.y<VH-130){ // меню улучшения/сноса
     if(p.x>VW/2-220&&p.x<VW/2-20&&p.y>VH-195&&p.y<VH-151){
       const t=selectedTower, cost=UPGRADE[t.lvl];
@@ -1574,6 +1605,14 @@ canvas.addEventListener('pointerdown',ev=>{
   }
 });
 function g_spawningBtn(p){
+  if(p.x>118&&p.x<170&&p.y>12&&p.y<52){
+    if(game&&game.magnetCd<=0&&game.coins.length){
+      let sum=0; for(const c of game.coins)sum+=c.val;
+      game.money+=sum; game.coins=[]; game.magnetCd=10; sfx('coin');
+      game.floats.push({x:VW/2,y:110,txt:'Магнит: +'+sum,t:0,color:'#ffd040'});
+    }
+    return false;
+  }
   if(p.x>590&&p.x<670&&p.y>12&&p.y<52){exitAsk=true;return false;}
   if(p.x>VW-150&&p.x<VW-80&&p.y>12&&p.y<52){speed=speed===1?2:speed===2?3:speed===3?5:1;return false;}
   if(p.x>VW-70&&p.x<VW-20&&p.y>12&&p.y<52){speed=speed===0?1:0;return false;}
