@@ -899,13 +899,17 @@ function render(){
   renderHUD();
   if(exitAsk){
     ctx.fillStyle='rgba(0,0,0,.6)'; ctx.fillRect(0,0,VW,VH);
-    woodPanel(VW/2-300,VH/2-90,600,190,14);
+    woodPanel(VW/2-380,VH/2-90,760,190,14);
     txtO('Выйти в меню?',VW/2,VH/2-38,26,'#fff','center');
     txtO('Текущий день будет потерян!',VW/2,VH/2-6,18,'#ff9a9a','center');
-    ctx.fillStyle='#c05050'; rr(VW/2-260,VH/2+14,240,60,12); ctx.fill();
-    ctx.fillStyle='#fff'; ctx.font='bold 24px sans-serif'; ctx.textAlign='center'; ctx.fillText('ВЫЙТИ',VW/2-140,VH/2+52); 
-    ctx.fillStyle='#40a050'; rr(VW/2+20,VH/2+14,240,60,12); ctx.fill();
-    ctx.fillText('ОСТАТЬСЯ',VW/2+140,VH/2+52); ctx.textAlign='left';
+    ctx.fillStyle='#c05050'; rr(VW/2-360,VH/2+14,220,60,12); ctx.fill();
+    ctx.fillStyle='#fff'; ctx.font='bold 24px sans-serif'; ctx.textAlign='center'; ctx.fillText('ВЫЙТИ',VW/2-250,VH/2+52);
+    if(customPlay){
+      ctx.fillStyle='#8a5ab0'; rr(VW/2-110,VH/2+14,220,60,12); ctx.fill();
+      ctx.fillStyle='#fff'; ctx.fillText('В РЕДАКТОР',VW/2,VH/2+52);
+    }
+    ctx.fillStyle='#40a050'; rr(VW/2+140,VH/2+14,220,60,12); ctx.fill();
+    ctx.fillStyle='#fff'; ctx.fillText('ОСТАТЬСЯ',VW/2+250,VH/2+52); ctx.textAlign='left';
   }
   if(state==='win')renderWin();
   if(state==='lose')renderLose();
@@ -993,7 +997,7 @@ function customList(){try{return JSON.parse(localStorage.getItem('bashenki_custo
 function newEditor(){
   ed={mode:'path',name:'Уровень '+(customList().length+1),
     path:[[-40,160],[300,160],[300,420],[700,420],[700,220],[1060,220],[1060,540],[1320,540]],
-    waves:[[['slime',10,1.2,1]]],towers:[],selWave:0,shopKind:'simple',msg:'',msgT:0};
+    waves:[[['slime',10,1.2,1]]],towers:[],selWave:0,shopKind:'simple',weather:'sun',msg:'',msgT:0};
 }
 function edCity(){const e=ed.path[ed.path.length-1];return [Math.min(e[0],VW-120),Math.min(e[1],VH-160)];}
 function edCanPlace(x,y){
@@ -1008,14 +1012,24 @@ function edCanPlace(x,y){
 function saveCustom(){
   if(ed.path.length<2){ed.msg='Нужен путь минимум из 2 точек!';ed.msgT=2.5;return;}
   const list=customList();
-  const rec={name:ed.name,path:ed.path,waves:ed.waves,towers:ed.towers};
+  const rec={name:ed.name,path:ed.path,waves:ed.waves,towers:ed.towers,weather:ed.weather||'sun'};
   const i=list.findIndex(l=>l.name===ed.name);
   if(i>=0)list[i]=rec;else list.push(rec);
   try{localStorage.setItem('bashenki_custom',JSON.stringify(list));ed.msg='Сохранено: '+ed.name;ed.msgT=2;}
   catch(e){ed.msg='Не сохранилось';ed.msgT=2;}
 }
+function loadIntoEditor(cl){
+  if(!ed)newEditor();
+  ed.name=cl.name;
+  ed.path=JSON.parse(JSON.stringify(cl.path));
+  ed.waves=JSON.parse(JSON.stringify(cl.waves));
+  ed.towers=JSON.parse(JSON.stringify(cl.towers||[]));
+  ed.weather=cl.weather||'sun';
+  ed.selWave=0;ed.mode='path';ed.msgT=0;
+  state='editor';
+}
 function startCustom(cl){
-  const fakeL={name:cl.name,path:cl.path,waves:cl.waves.filter(w=>w.length>0),weather:'sun'};
+  const fakeL={name:cl.name,path:cl.path,waves:cl.waves.filter(w=>w.length>0),weather:cl.weather||'sun'};
   if(!fakeL.waves.length)fakeL.waves=[[['slime',8,1.2,1]]];
   const idx=LEVELS.length; LEVELS.push(fakeL);
   endlessMode=false;exitAsk=false;customPlay=cl;
@@ -1068,6 +1082,7 @@ function edPanelTap(p){
           ed.path=JSON.parse(JSON.stringify(lv.path));
           ed.waves=JSON.parse(JSON.stringify(lv.waves));
           ed.towers=JSON.parse(JSON.stringify(lv.towers||[]));
+          ed.weather=lv.weather||'sun';
           ed.selWave=0;ed.msg='Загружено: '+lv.name;ed.msgT=2;
         }
         return;
@@ -1095,6 +1110,11 @@ function edPanelTap(p){
           return;
         }
       }
+    }
+  } else if(ed.mode==='weather'){
+    if(p.y>VH-92&&p.y<VH-28){
+      const wn=['sun','heat','rain','storm','hail','tornado'];
+      for(let i=0;i<wn.length;i++){const x=20+i*208;if(p.x>x&&p.x<x+198){ed.weather=wn[i];return;}}
     }
   } else {
     if(p.y>VH-92&&p.y<VH-48){
@@ -1133,10 +1153,10 @@ function renderEditor(){
   txtO('СТАРТ',ed.path[0][0]+14,ed.path[0][1]-16,15,'#40c060','left');
   woodPanel(0,0,VW,64,0);
   ctx.textAlign='center';
-  ['ПУТЬ','ВОЛНЫ','БАШНИ'].forEach((nm,i)=>{
-    const x=20+i*160, act=ed.mode===['path','waves','towers'][i];
-    ctx.fillStyle=act?'#4080d0':'#7a5a34'; rr(x,10,150,44,8); ctx.fill();
-    ctx.fillStyle='#fff'; ctx.font='bold 20px sans-serif'; ctx.fillText(nm,x+75,39);
+  ['ПУТЬ','ВОЛНЫ','БАШНИ','ПОГОДА'].forEach((nm,i)=>{
+    const x=20+i*130, act=ed.mode===['path','waves','towers','weather'][i];
+    ctx.fillStyle=act?'#4080d0':'#7a5a34'; rr(x,10,120,44,8); ctx.fill();
+    ctx.fillStyle='#fff'; ctx.font='bold 17px sans-serif'; ctx.fillText(nm,x+60,39);
   });
   ctx.fillStyle='#409040'; rr(VW-330,10,100,44,8); ctx.fill();
   ctx.fillStyle='#fff'; ctx.font='bold 19px sans-serif'; ctx.fillText('ИГРАТЬ',VW-280,38);
@@ -1145,7 +1165,7 @@ function renderEditor(){
   ctx.fillStyle='#c05050'; rr(VW-110,10,90,44,8); ctx.fill();
   ctx.fillStyle='#fff'; ctx.fillText('Меню',VW-65,38);
   ctx.textAlign='left';
-  txtO(ed.name,530,40,20,'#ffe9b0','left');
+  txtO(ed.name,560,40,20,'#ffe9b0','left');
   if(ed.msgT>0)txtO(ed.msg,VW/2,110,22,'#ffe060','center');
   woodPanel(0,VH-140,VW,140,0);
   if(ed.mode==='path'){
@@ -1198,6 +1218,17 @@ function renderEditor(){
       ctx.fillStyle='#fff'; ctx.textAlign='center'; ctx.fillText('−',x+149,y+28);
       ctx.textAlign='left';
     });
+  } else if(ed.mode==='weather'){
+    ctx.fillStyle='#ffe9b0'; ctx.font='16px sans-serif';
+    ctx.fillText('Событие на уровне во время игры:',20,VH-116);
+    ctx.textAlign='center';
+    [['sun','без эффектов'],['heat','жжёт башни'],['rain','Тесла сильнее'],['storm','молнии, заряд Теслы'],['hail','урон всем'],['tornado','уносит врагов и башни']].forEach((w,i)=>{
+      const x=20+i*208, y=VH-92, act=ed.weather===w[0];
+      ctx.fillStyle=act?'#4080d0':'#7a5a34'; rr(x,y,198,64,10); ctx.fill();
+      ctx.fillStyle='#fff'; ctx.font='bold 20px sans-serif'; ctx.fillText(WNAME[w[0]],x+99,y+28);
+      ctx.fillStyle='#ffe9b0'; ctx.font='13px sans-serif'; ctx.fillText(w[1],x+99,y+50);
+    });
+    ctx.textAlign='left';
   } else {
     ctx.fillStyle='#ffe9b0'; ctx.font='16px sans-serif';
     ctx.fillText('Выбери башню и тапни по полю — она будет стоять с начала уровня. Тап по башне на поле — убрать.',20,VH-116);
@@ -1345,9 +1376,9 @@ canvas.addEventListener('pointerdown',ev=>{
     if(!ed)newEditor();
     if(p.y<64){
       if(p.y>10&&p.y<54){
-        const ti=Math.floor((p.x-20)/160);
-        if(ti>=0&&ti<3&&p.x<500){ed.mode=['path','waves','towers'][ti];return;}
-        if(p.x>VW-330&&p.x<VW-230){startCustom({name:ed.name,path:ed.path,waves:ed.waves,towers:ed.towers});return;}
+        const ti=Math.floor((p.x-20)/130);
+        if(ti>=0&&ti<4&&p.x<540){ed.mode=['path','waves','towers','weather'][ti];return;}
+        if(p.x>VW-330&&p.x<VW-230){startCustom({name:ed.name,path:ed.path,waves:ed.waves,towers:ed.towers,weather:ed.weather||'sun'});return;}
         if(p.x>VW-220&&p.x<VW-120){saveCustom();return;}
         if(p.x>VW-110&&p.x<VW-20){state='menu';return;}
       }
@@ -1402,8 +1433,9 @@ canvas.addEventListener('pointerdown',ev=>{
   // кнопки HUD
   if(exitAsk){
     if(p.y>VH/2+14&&p.y<VH/2+74){
-      if(p.x>VW/2-260&&p.x<VW/2-20){exitAsk=false;state='menu';speed=1;}
-      else if(p.x>VW/2+20&&p.x<VW/2+260)exitAsk=false;
+      if(p.x>VW/2-360&&p.x<VW/2-140){exitAsk=false;customPlay=null;state='menu';speed=1;}
+      else if(customPlay&&p.x>VW/2-110&&p.x<VW/2+110){exitAsk=false;speed=1;loadIntoEditor(customPlay);}
+      else if(p.x>VW/2+140&&p.x<VW/2+360)exitAsk=false;
     }
     return;
   }
@@ -1452,7 +1484,7 @@ canvas.addEventListener('pointerdown',ev=>{
 });
 function g_spawningBtn(p){
   if(p.x>590&&p.x<670&&p.y>12&&p.y<52){exitAsk=true;return false;}
-  if(p.x>VW-150&&p.x<VW-80&&p.y>12&&p.y<52){speed=speed===1?2:1;return false;}
+  if(p.x>VW-150&&p.x<VW-80&&p.y>12&&p.y<52){speed=speed===1?2:speed===2?3:speed===3?5:1;return false;}
   if(p.x>VW-70&&p.x<VW-20&&p.y>12&&p.y<52){speed=speed===0?1:0;return false;}
   return true;
 }
