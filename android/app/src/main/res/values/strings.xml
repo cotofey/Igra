@@ -1,7 +1,0 @@
-<?xml version='1.0' encoding='utf-8'?>
-<resources>
-    <string name="app_name">Башенки</string>
-    <string name="title_activity_main">Башенки</string>
-    <string name="package_name">ru.alawar.towers.remake</string>
-    <string name="custom_url_scheme">ru.alawar.towers.remake</string>
-</resources>

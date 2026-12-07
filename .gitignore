@@ -4,3 +4,4 @@ android/.gradle/
 android/local.properties
 *.iml
 .DS_Store
+android/
