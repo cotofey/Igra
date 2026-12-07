@@ -177,13 +177,17 @@ function drawCity(x,y){
 function drawTower(t){
   const st=towerStats(t.kind,t.lvl);
   ctx.fillStyle='rgba(0,0,0,.2)'; ctx.beginPath();ctx.ellipse(t.x,t.y+16,22,8,0,0,7);ctx.fill();
-  ctx.fillStyle='#b9b2a4'; rr(t.x-16,t.y-8,32,24,5); ctx.fill();
-  ctx.fillStyle='#a39c8e'; ctx.fillRect(t.x-16,t.y+2,32,5);
-  ctx.fillStyle='#3f7fd6'; rr(t.x-11,t.y-46,22,40,6); ctx.fill();
-  ctx.fillStyle='#3468b2'; ctx.fillRect(t.x-11,t.y-38,22,4); ctx.fillRect(t.x-11,t.y-28,22,4);
-  ctx.fillStyle='rgba(255,255,255,.35)'; ctx.beginPath();ctx.arc(t.x-4,t.y-40,3.5,0,7);ctx.fill();
-  ctx.fillStyle=st.color; ctx.beginPath();ctx.moveTo(t.x-13,t.y-46);ctx.lineTo(t.x,t.y-62);ctx.lineTo(t.x+13,t.y-46);ctx.closePath();ctx.fill();
-  ctx.fillStyle='#8a5a2b'; ctx.fillRect(t.x-1.5,t.y-62,3,8);
+  ctx.fillStyle='#6e6257'; rr(t.x-17,t.y-6,34,22,6); ctx.fill();
+  ctx.fillStyle='#5b5045'; ctx.fillRect(t.x-17,t.y+4,34,6);
+  ctx.fillStyle='#8d8172'; ctx.fillRect(t.x-17,t.y-6,34,5);
+  ctx.fillStyle='#cfc4ae'; rr(t.x-12,t.y-44,24,40,7); ctx.fill();
+  ctx.fillStyle='rgba(0,0,0,.12)'; ctx.fillRect(t.x+6,t.y-44,6,40);
+  ctx.fillStyle='#b9ad95'; ctx.fillRect(t.x-12,t.y-36,24,3); ctx.fillRect(t.x-12,t.y-24,24,3);
+  ctx.fillStyle='#6e6257'; ctx.beginPath();ctx.ellipse(t.x,t.y-45,15,5,0,0,7);ctx.fill();
+  ctx.fillStyle='#8a5a2b';
+  ctx.beginPath();ctx.moveTo(t.x-9,t.y-60);ctx.lineTo(t.x+9,t.y-60);ctx.lineTo(t.x+6,t.y-49);ctx.lineTo(t.x-6,t.y-49);ctx.closePath();ctx.fill();
+  ctx.fillStyle=st.color; ctx.beginPath();ctx.ellipse(t.x,t.y-60,9,3.2,0,0,7);ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,.5)'; ctx.beginPath();ctx.arc(t.x-3,t.y-61,1.8,0,7);ctx.fill();
   for(let i=0;i<t.lvl-1;i++){ctx.fillStyle='#ffd040';ctx.beginPath();ctx.arc(t.x-8+i*8,t.y+20,3.2,0,7);ctx.fill();}
   if(st.aura){ctx.strokeStyle='rgba(240,200,60,.4)';ctx.lineWidth=3;ctx.beginPath();ctx.arc(t.x,t.y-6,st.range,0,7);ctx.stroke();}
   if(selectedTower===t){ctx.strokeStyle='#fff';ctx.lineWidth=2.5;ctx.setLineDash([8,6]);ctx.beginPath();ctx.arc(t.x,t.y-6,st.range,0,7);ctx.stroke();ctx.setLineDash([]);}
