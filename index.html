@@ -100,13 +100,13 @@ const LEVELS=[
 // ---------- состояние ----------
 const CELL=48;
 let state='menu'; // menu, levels, play, win, lose, help
-let levelIdx=0, game=null, selectedShop=null, selectedTower=null, speed=1;
+let levelIdx=0, game=null, selectedShop=null, selectedTower=null, speed=1, endlessMode=false;
 
 function newGame(idx){
   const L=LEVELS[idx];
   return {
     L, money:110, girls:5, wave:0, waveT:5, spawning:false, spawnQ:[], enemies:[], towers:[], bullets:[], parts:[], floats:[],
-    kills:0, time:0, over:false, path:L.path, trees:makeTrees(L.path,idx), airPath:[[L.path[0][0],L.path[0][1]-200],[L.path[L.path.length-1][0],L.path[L.path.length-1][1]-200]],
+    kills:0, time:0, over:false, path:L.path, trees:makeTrees(L.path,idx), endless:false, round:1, roundWaves:5, seed:(Math.random()*1e9)|0, airPath:[[L.path[0][0],L.path[0][1]-200],[L.path[L.path.length-1][0],L.path[L.path.length-1][1]-200]],
     city:L.path[L.path.length-1], start:L.path[0]
   };
 }
@@ -444,8 +444,50 @@ function drawGirl(x,y,i,t){
 }
 
 // ---------- игровой цикл ----------
+function endlessWave(g){
+  const r=g.round, wi=g.wave;
+  if(wi<4){
+    const base=LEVELS[Math.min(LEVELS.length-1,r-1)].waves;
+    if(base[wi])return base[wi].map(w=>[w[0],w[1],w[2],w[3]*(1+(r-1)*.3)]);
+  }
+  const rnd=mkRng((g.seed+wi*31+r*997)>>>0);
+  const kinds=Object.keys(ENEMIES).filter(k=>wi>1||!ENEMIES[k].air);
+  const n=1+Math.min(2,Math.floor(rnd()*2)+(r>3?1:0));
+  const wave=[];
+  for(let i=0;i<n;i++){
+    const k=kinds[Math.floor(rnd()*kinds.length)];
+    wave.push([k,Math.min(26,5+r+Math.floor(rnd()*4)),Math.max(.3,1.1-.06*r),1+(r-1)*.3+rnd()*.1]);
+  }
+  return wave;
+}
+function genPath(rnd){
+  const ys=[140,240,340,440,560,640];
+  const pts=[[-40,ys[Math.floor(rnd()*3)]]];
+  let x=100+Math.floor(rnd()*3)*140, y=pts[0][1];
+  while(x<1150){
+    let ny=ys[Math.floor(rnd()*ys.length)];
+    if(Math.abs(ny-y)<60)ny=ys[(ys.indexOf(ny)+2)%ys.length];
+    pts.push([x,y],[x,ny]);
+    y=ny; x+=170+Math.floor(rnd()*2)*150;
+  }
+  pts.push([1160,y],[1340,y]);
+  return pts;
+}
+function nextRound(g){
+  g.round++; g.wave=0; g.spawning=false; g.spawnQ=[]; g.spawnClock=0; g.waveT=8;
+  g.towers=[]; g.bullets=[]; g.money=110; selectedShop=null; selectedTower=null;
+  g.seed=(Math.random()*1e9)|0;
+  const rnd=mkRng(g.seed>>>0);
+  g.path=genPath(rnd);
+  g.start=g.path[0]; g.city=g.path[g.path.length-1];
+  g.airPath=[[g.start[0],g.start[1]-200],[g.city[0],g.city[1]-200]];
+  g.trees=makeTrees(g.path,g.round*7919+g.seed%100000);
+  g.girls=Math.min(5,g.girls+1);
+  g.floats.push({x:VW/2,y:VH/2-40,txt:'РАУНД '+g.round+'!',t:0,color:'#ffd040'});
+  sfx('win');
+}
 function startWave(g){
-  const w=g.L.waves[g.wave]; if(!w)return;
+  const w=g.endless?(g.wave<g.roundWaves?endlessWave(g):null):g.L.waves[g.wave]; if(!w)return;
   g.spawnQ=[];
   for(const [kind,count,interval,hpm] of w)
     for(let i=0;i<count;i++) g.spawnQ.push({t:i*interval,kind,hpm,order:g.spawnQ.length});
@@ -495,7 +537,7 @@ function update(dt){
     if(e.dist>=total){
       e.dead=true;
       if(!e.air){ g.girls--; g.floats.push({x:VW/2,y:120,txt:'Монстр утащил девочку!',t:0,color:'#ff5050'}); sfx('lose');
-        if(g.girls<=0){g.over=true;state='lose';} }
+        if(g.girls<=0){g.over=true;state='lose'; if(g.endless){const prog=JSON.parse(localStorage.getItem('bashenki')||'{}');prog.best=Math.max(prog.best||0,g.round);localStorage.setItem('bashenki',JSON.stringify(prog));}} }
     } else {
       const pt=pointAt(p,e.dist); e.x=pt.x; e.y=pt.y+(e.air?Math.sin(g.time*3+e.dist)*10:0);
     }
@@ -537,10 +579,14 @@ function update(dt){
   for(const f of g.floats)f.t+=dt;
   g.floats=g.floats.filter(f=>f.t<1.2);
   // победа
-  if(!g.spawning&&g.wave>=g.L.waves.length&&!g.enemies.length&&!g.over){
-    g.over=true; state='win'; sfx('win');
-    const prog=JSON.parse(localStorage.getItem('bashenki')||'{}');
-    prog['l'+levelIdx]=Math.max(prog['l'+levelIdx]||0,g.girls*100+g.money); localStorage.setItem('bashenki',JSON.stringify(prog));
+  const roundDone=g.endless?g.wave>=g.roundWaves:g.wave>=g.L.waves.length;
+  if(!g.spawning&&roundDone&&!g.enemies.length&&!g.over){
+    if(g.endless){ nextRound(g); }
+    else{
+      g.over=true; state='win'; sfx('win');
+      const prog=JSON.parse(localStorage.getItem('bashenki')||'{}');
+      prog['l'+levelIdx]=Math.max(prog['l'+levelIdx]||0,g.girls*100+g.money); localStorage.setItem('bashenki',JSON.stringify(prog));
+    }
   }
 }
 function render(){
@@ -582,10 +628,11 @@ function renderHUD(){
   ctx.textAlign='left';
   txtO('◉ '+g.money,20,42,24,'#ffd040','left');
   txtO('♥ '+g.girls,170,42,24,'#ff80a0','left');
-  const waveNum=Math.min(g.wave+(g.spawning?0:1),g.L.waves.length);
-  txtO('Волна '+waveNum+'/'+g.L.waves.length+'  «'+g.L.name+'»',300,42,20,'#ffffff','left');
-  if(!g.spawning&&g.wave<g.L.waves.length){
-    const w=g.L.waves[g.wave];
+  const wMax=g.endless?g.roundWaves:g.L.waves.length;
+  const waveNum=Math.min(g.wave+(g.spawning?0:1),wMax);
+  txtO(g.endless?('Раунд '+g.round+'   Волна '+waveNum+'/'+wMax):('Волна '+waveNum+'/'+wMax+'  «'+g.L.name+'»'),300,42,20,'#ffffff','left');
+  if(!g.spawning&&g.wave<wMax){
+    const w=g.endless?endlessWave(g):g.L.waves[g.wave];
     const air=w.some(x=>ENEMIES[x[0]].air), gr=w.some(x=>!ENEMIES[x[0]].air);
     const hint=air&&gr?'Земля+Воздух':air?'Летающие!':'Наземные';
     txtO('Дальше: '+hint+' через '+Math.ceil(g.waveT)+'с',VW-170,42,18,'#a0e0ff','right');
@@ -646,8 +693,12 @@ function renderMenu(){
   ctx.fillStyle='rgba(232,150,58,.4)'; rr(bx,430,320,70,16); ctx.fill();
   ctx.strokeStyle='#b06a1e';ctx.lineWidth=4; rr(bx,430,320,70,16); ctx.stroke();
   txtO('КАК ИГРАТЬ',VW/2,478,30,'#fff','center');
-  drawCity(VW/2,640);
-  for(let i=0;i<5;i++)drawGirl(VW/2-70+i*35,665,i,t);
+  woodPanel(bx,530,320,70,16);
+  ctx.fillStyle='rgba(120,80,200,.45)'; rr(bx,530,320,70,16); ctx.fill();
+  ctx.strokeStyle='#6a3fb0';ctx.lineWidth=4; rr(bx,530,320,70,16); ctx.stroke();
+  txtO('БЕСКОНЕЧНЫЙ РЕЖИМ',VW/2,572,26,'#fff','center');
+  drawCity(VW/2,655);
+  for(let i=0;i<5;i++)drawGirl(VW/2-70+i*35,680,i,t);
 }
 function renderLevels(){
   const bg=ctx.createLinearGradient(0,0,0,VH); bg.addColorStop(0,'#7ec8f5');bg.addColorStop(.2,'#bde6fb');bg.addColorStop(.21,'#8ec63f');bg.addColorStop(1,'#6fae32');
@@ -718,6 +769,11 @@ function renderLose(){
   ctx.fillText('МОНСТРЫ ПРОРВАЛИСЬ!',VW/2,300);
   ctx.fillStyle='#fff'; ctx.font='26px sans-serif';
   ctx.fillText('Все девочки утащены... Попробуй другую расстановку башен!',VW/2,360);
+  if(game.endless){
+    const prog=JSON.parse(localStorage.getItem('bashenki')||'{}');
+    ctx.fillStyle='#ffd040'; ctx.font='bold 24px sans-serif';
+    ctx.fillText('Вы дошли до раунда: '+game.round+'   Рекорд: '+(prog.best||0),VW/2,400);
+  }
   woodPanel(VW/2-260,440,240,64,12);
   ctx.fillStyle='rgba(64,160,64,.4)'; rr(VW/2-260,440,240,64,12); ctx.fill();
   ctx.fillStyle='#fff'; ctx.font='bold 28px sans-serif'; ctx.fillText('ЗАНОВО',VW/2-140,482);
@@ -748,6 +804,7 @@ canvas.addEventListener('pointerdown',ev=>{
     if(p.x>VW/2-160&&p.x<VW/2+160){
       if(p.y>330&&p.y<400)state='levels';
       else if(p.y>430&&p.y<500)state='help';
+      else if(p.y>530&&p.y<600){endlessMode=true;levelIdx=0;game=newGame(0);game.endless=true;state='play';selectedShop=null;selectedTower=null;speed=1;}
     }
     return;
   }
@@ -757,7 +814,7 @@ canvas.addEventListener('pointerdown',ev=>{
       const col=i%5,row=Math.floor(i/5), x=VW/2+(col-2)*180, y=200+row*180;
       if(Math.hypot(p.x-x,p.y-y)<60){
         const prog=JSON.parse(localStorage.getItem('bashenki')||'{}');
-        if(i===0||prog['l'+(i-1)]!==undefined){levelIdx=i;game=newGame(i);state='play';selectedShop=null;selectedTower=null;speed=1;}
+        if(i===0||prog['l'+(i-1)]!==undefined){endlessMode=false;levelIdx=i;game=newGame(i);state='play';selectedShop=null;selectedTower=null;speed=1;}
         return;
       }
     }
@@ -773,7 +830,7 @@ canvas.addEventListener('pointerdown',ev=>{
   }
   if(state==='lose'){
     if(p.y>440&&p.y<504){
-      if(p.x>VW/2-260&&p.x<VW/2-20){game=newGame(levelIdx);state='play';selectedShop=null;selectedTower=null;speed=1;}
+      if(p.x>VW/2-260&&p.x<VW/2-20){game=newGame(levelIdx);game.endless=endlessMode;state='play';selectedShop=null;selectedTower=null;speed=1;}
       else if(p.x>VW/2+20&&p.x<VW/2+260)state='menu';
     }
     return;
