@@ -58,7 +58,7 @@ function towerStats(kind,lvl){
   return {range:b.range*(1+(lvl-1)*.15), rate:b.rate/(1+(lvl-1)*.35), dmg:Math.round(b.dmg*m),
     splash:b.splash?b.splash*(1+(lvl-1)*.2):0, multi:b.multi?b.multi+lvl-1:0,
     slow:b.slow?Math.min(.8,b.slow+(lvl-1)*.12):0, slowT:b.slowT||0,
-    aura:b.aura?b.aura+(lvl-1)*.3:0, air:b.air, airOnly:b.airOnly, cost:b.cost, color:b.color, name:b.name};
+    aura:b.aura?b.aura+(lvl-1)*.3:0, air:b.air, airOnly:b.airOnly, cost:b.cost, color:b.color, name:b.name, desc:b.desc};
 }
 
 // ---------- враги ----------
@@ -123,6 +123,25 @@ function pointAt(p,d){
 // ---------- рисование ----------
 function rr(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
 function txtO(t,x,y,size,fill,align){ctx.font='bold '+size+'px sans-serif';ctx.textAlign=align||'center';ctx.lineJoin='round';ctx.strokeStyle='rgba(70,40,15,.85)';ctx.lineWidth=Math.max(3,size/6);ctx.strokeText(t,x,y);ctx.fillStyle=fill;ctx.fillText(t,x,y);}
+function woodPanel(x,y,w,h,r){
+  ctx.save();
+  rr(x,y,w,h,r); ctx.fillStyle='#8a5a2b'; ctx.fill();
+  ctx.save(); rr(x,y,w,h,r); ctx.clip();
+  const n=Math.max(2,Math.round(h/18)), ph=h/n;
+  for(let i=0;i<n;i++){
+    ctx.fillStyle=i%2?'rgba(60,30,10,.12)':'rgba(255,220,150,.10)';
+    ctx.fillRect(x,y+i*ph,w,ph);
+    ctx.fillStyle='rgba(60,30,10,.28)'; ctx.fillRect(x,y+i*ph,w,2);
+  }
+  ctx.fillStyle='rgba(50,25,8,.5)';
+  for(let i=0;i<n;i++){
+    ctx.beginPath();ctx.arc(x+12,y+i*ph+ph/2,2.2,0,7);ctx.fill();
+    ctx.beginPath();ctx.arc(x+w-12,y+i*ph+ph/2,2.2,0,7);ctx.fill();
+  }
+  ctx.restore();
+  ctx.strokeStyle='#5d3a1a'; ctx.lineWidth=4; rr(x,y,w,h,r); ctx.stroke();
+  ctx.restore();
+}
 function drawBG(L,t){
   const sky=ctx.createLinearGradient(0,0,0,130);
   sky.addColorStop(0,'#7ec8f5'); sky.addColorStop(1,'#bde6fb');
@@ -384,9 +403,7 @@ function render(){
 // ---------- HUD ----------
 function renderHUD(){
   const g=game;
-  ctx.fillStyle='#8a5a2b'; ctx.fillRect(0,0,VW,64);
-  ctx.fillStyle='#9c6a35'; ctx.fillRect(0,0,VW,50);
-  ctx.fillStyle='#6d451f'; ctx.fillRect(0,60,VW,4);
+  woodPanel(0,0,VW,64,0);
   ctx.textAlign='left';
   txtO('◉ '+g.money,20,42,24,'#ffd040','left');
   txtO('♥ '+g.girls,170,42,24,'#ff80a0','left');
@@ -405,26 +422,29 @@ function renderHUD(){
     ctx.textAlign='left';
   }
   // панель башен
-  ctx.fillStyle='#8a5a2b'; ctx.fillRect(0,VH-90,VW,90);
-  ctx.fillStyle='#9c6a35'; ctx.fillRect(0,VH-90,VW,14);
-  ctx.fillStyle='#6d451f'; ctx.fillRect(0,VH-94,VW,4);
+  woodPanel(0,VH-90,VW,90,0);
   const kinds=Object.keys(TOWERS);
   kinds.forEach((k,i)=>{
     const x=30+i*150, y=VH-45, t=TOWERS[k], afford=g.money>=t.cost;
-    ctx.fillStyle=selectedShop===k?'#a5713a':'#6d451f'; rr(x-55,y-32,110,64,10); ctx.fill();
+    woodPanel(x-55,y-32,110,64,10);
     if(selectedShop===k){ctx.strokeStyle='#ffd040';ctx.lineWidth=3;rr(x-55,y-32,110,64,10);ctx.stroke();}
     ctx.fillStyle=t.color; ctx.beginPath();ctx.arc(x-25,y,14,0,7);ctx.fill();
     ctx.fillStyle=afford?'#fff':'#888'; ctx.font='bold 15px sans-serif'; ctx.textAlign='left';
     ctx.fillText(t.name,x-4,y-6);
     ctx.fillStyle=afford?'#ffd040':'#a07030'; ctx.fillText('◉ '+t.cost,x-4,y+16);
   });
+  if(selectedShop){
+    const t=TOWERS[selectedShop];
+    woodPanel(VW/2-235,VH-152,470,38,9);
+    txtO(t.name+': '+t.desc,VW/2,VH-127,16,'#fff','center');
+  }
   // продать/улучшить выбранную башню
   if(selectedTower){
     const t=selectedTower, st=towerStats(t.kind,t.lvl);
     const upCost=UPGRADE[t.lvl];
-    ctx.fillStyle='#8a5a2b'; rr(VW/2-240,VH-250,480,120,12); ctx.fill();
-    ctx.strokeStyle='#5d3a1a';ctx.lineWidth=4; rr(VW/2-240,VH-250,480,120,12); ctx.stroke();
-    txtO(st.name+' ур.'+t.lvl+'  (Урон '+st.dmg+', Радиус '+Math.round(st.range)+')',VW/2,VH-215,18,'#fff','center');
+    woodPanel(VW/2-240,VH-282,480,152,12);
+    txtO(st.name+' ур.'+t.lvl+'  (Урон '+st.dmg+', Радиус '+Math.round(st.range)+')',VW/2,VH-250,18,'#fff','center');
+    txtO(TOWERS[t.kind].desc,VW/2,VH-224,15,'#ffe9b0','center');
     ctx.font='bold 22px sans-serif';
     if(t.lvl<3){ ctx.fillStyle='#4080d0'; rr(VW/2-220,VH-195,200,44,10); ctx.fill();
       ctx.fillStyle='#fff'; ctx.fillText('Улучшить ◉'+upCost,VW/2-120,VH-165); }
@@ -441,10 +461,12 @@ function renderMenu(){
   ctx.fillStyle='#ffe060'; ctx.fillText('БАШЕНКИ',VW/2,210);
   txtO('Защити девочек и город от монстров!',VW/2,268,26,'#ffffff','center');
   const bx=VW/2-160;
-  ctx.fillStyle='#e64545'; rr(bx,330,320,70,16); ctx.fill();
+  woodPanel(bx,330,320,70,16);
+  ctx.fillStyle='rgba(230,69,69,.4)'; rr(bx,330,320,70,16); ctx.fill();
   ctx.strokeStyle='#a52a2a';ctx.lineWidth=4; rr(bx,330,320,70,16); ctx.stroke();
   txtO('ИГРАТЬ',VW/2,378,34,'#fff','center');
-  ctx.fillStyle='#e8963a'; rr(bx,430,320,70,16); ctx.fill();
+  woodPanel(bx,430,320,70,16);
+  ctx.fillStyle='rgba(232,150,58,.4)'; rr(bx,430,320,70,16); ctx.fill();
   ctx.strokeStyle='#b06a1e';ctx.lineWidth=4; rr(bx,430,320,70,16); ctx.stroke();
   txtO('КАК ИГРАТЬ',VW/2,478,30,'#fff','center');
   drawCity(VW/2,640);
@@ -467,11 +489,12 @@ function renderLevels(){
     ctx.fillText(LEVELS[i].name,x,y+95);
     if(prog['l'+i]){ctx.fillStyle='#ffd040';ctx.font='15px sans-serif';ctx.fillText('очков: '+prog['l'+i],x,y+120);}
   }
-  ctx.fillStyle='#4070c0'; rr(VW/2-100,VH-90,200,54,12); ctx.fill();
+  woodPanel(VW/2-100,VH-90,200,54,12);
+  ctx.fillStyle='rgba(64,112,192,.4)'; rr(VW/2-100,VH-90,200,54,12); ctx.fill();
   ctx.fillStyle='#fff'; ctx.font='bold 24px sans-serif'; ctx.fillText('В МЕНЮ',VW/2,VH-54);
 }
 function renderHelp(){
-  ctx.fillStyle='#22331f'; ctx.fillRect(0,0,VW,VH);
+  ctx.fillStyle='#54371b'; ctx.fillRect(0,0,VW,VH);
   ctx.textAlign='left'; ctx.fillStyle='#fff'; ctx.font='bold 30px sans-serif';
   ctx.fillText('Как играть',60,70);
   ctx.font='19px sans-serif';
@@ -494,7 +517,8 @@ function renderHelp(){
     'Всего 10 уровней — защити город в каждом!'
   ];
   lines.forEach((l,i)=>{ctx.fillText(l,60,120+i*34);});
-  ctx.fillStyle='#4070c0'; rr(VW/2-100,VH-80,200,54,12); ctx.fill();
+  woodPanel(VW/2-100,VH-80,200,54,12);
+  ctx.fillStyle='rgba(64,112,192,.4)'; rr(VW/2-100,VH-80,200,54,12); ctx.fill();
   ctx.textAlign='center'; ctx.fillStyle='#fff'; ctx.font='bold 24px sans-serif'; ctx.fillText('НАЗАД',VW/2,VH-44);
 }
 function renderWin(){
@@ -503,10 +527,12 @@ function renderWin(){
   ctx.fillText('УРОВЕНЬ ПРОЙДЕН!',VW/2,280);
   ctx.fillStyle='#fff'; ctx.font='26px sans-serif';
   ctx.fillText('Девочек спасено: '+game.girls+'   Убито монстров: '+game.kills,VW/2,340);
-  ctx.fillStyle='#40a040'; rr(VW/2-260,420,240,64,12); ctx.fill();
+  woodPanel(VW/2-260,420,240,64,12);
+  ctx.fillStyle='rgba(64,160,64,.4)'; rr(VW/2-260,420,240,64,12); ctx.fill();
   ctx.fillStyle='#fff'; ctx.font='bold 28px sans-serif';
   ctx.fillText(levelIdx<LEVELS.length-1?'ДАЛЬШЕ':'В МЕНЮ',VW/2-140,462);
-  ctx.fillStyle='#4070c0'; rr(VW/2+20,420,240,64,12); ctx.fill();
+  woodPanel(VW/2+20,420,240,64,12);
+  ctx.fillStyle='rgba(64,112,192,.4)'; rr(VW/2+20,420,240,64,12); ctx.fill();
   ctx.fillText('В МЕНЮ',VW/2+140,462);
 }
 function renderLose(){
@@ -515,9 +541,11 @@ function renderLose(){
   ctx.fillText('МОНСТРЫ ПРОРВАЛИСЬ!',VW/2,300);
   ctx.fillStyle='#fff'; ctx.font='26px sans-serif';
   ctx.fillText('Все девочки утащены... Попробуй другую расстановку башен!',VW/2,360);
-  ctx.fillStyle='#40a040'; rr(VW/2-260,440,240,64,12); ctx.fill();
+  woodPanel(VW/2-260,440,240,64,12);
+  ctx.fillStyle='rgba(64,160,64,.4)'; rr(VW/2-260,440,240,64,12); ctx.fill();
   ctx.fillStyle='#fff'; ctx.font='bold 28px sans-serif'; ctx.fillText('ЗАНОВО',VW/2-140,482);
-  ctx.fillStyle='#4070c0'; rr(VW/2+20,440,240,64,12); ctx.fill(); ctx.fillText('В МЕНЮ',VW/2+140,482);
+  woodPanel(VW/2+20,440,240,64,12);
+  ctx.fillStyle='rgba(64,112,192,.4)'; rr(VW/2+20,440,240,64,12); ctx.fill(); ctx.fillText('В МЕНЮ',VW/2+140,482);
 }
 
 // ---------- ввод ----------
@@ -577,7 +605,7 @@ canvas.addEventListener('pointerdown',ev=>{
   if(!game||game.over)return;
   // кнопки HUD
   if(p.y<64&&!g_spawningBtn(p))return;
-  if(selectedTower&&p.x>VW/2-240&&p.x<VW/2+240&&p.y>VH-250&&p.y<VH-130){ // меню улучшения/сноса
+  if(selectedTower&&p.x>VW/2-240&&p.x<VW/2+240&&p.y>VH-282&&p.y<VH-130){ // меню улучшения/сноса
     if(p.x>VW/2-220&&p.x<VW/2-20&&p.y>VH-195&&p.y<VH-151){
       const t=selectedTower, cost=UPGRADE[t.lvl];
       if(t.lvl<3&&game.money>=cost){game.money-=cost;t.lvl++;sfx('coin');}
