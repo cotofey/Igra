@@ -749,7 +749,7 @@ for(let i=10;i<110;i++){
     for(let k=0;k<nK;k++){
       const ks=Object.keys(ENEMIES).filter(k2=>w>0||!ENEMIES[k2].air);
       const kind=ks[Math.floor(rnd()*ks.length)];
-      wave.push([kind,Math.min(28,4+Math.floor(i*.35)+Math.floor(rnd()*5)),Math.max(.3,1.4-i*.008),1+i*.045+rnd()*.15]);
+      wave.push([kind,Math.min(28,3+Math.floor(i*.3)+Math.floor(rnd()*5)),Math.max(.35,1.3-i*.007),(1+i*.034)*(.75+w*.1)+rnd()*.1]);
     }
     waves.push(wave);
   }
@@ -903,6 +903,11 @@ function update(dt){
   g.time+=dt;
   // спавн
   if(!g.spawning){
+    if(g.wave>0&&!g.pvp){
+      const alive=g.enemies.reduce((n,e)=>n+(e.dead?0:1),0);
+      if(alive===0)g.waveT=Math.min(g.waveT,.8);
+      else if(alive<=2)g.waveT=Math.min(g.waveT,1.5);
+    }
     g.waveT-=dt;
     if(g.waveT<=0) startWave(g);
   } else {
