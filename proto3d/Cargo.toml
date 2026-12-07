@@ -13,6 +13,10 @@ bevy = { version = "0.16.1", default-features = false, features = [
   "tonemapping_luts",
   "webgl2",
   "x11",
+  "bevy_scene",
+  "bevy_gltf",
+  "png",
+  "jpeg",
 ] }
 
 [profile.wasm]

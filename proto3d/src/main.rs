@@ -105,7 +105,7 @@ fn add_box(
     ));
 }
 
-fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>) {
+fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>, asset_server: Res<AssetServer>) {
     let grass = mats.add(mat(Color::srgb(0.36, 0.6, 0.24)));
     let grass_d = mats.add(mat(Color::srgb(0.30, 0.52, 0.20)));
     let sand = mats.add(mat(Color::srgb(0.78, 0.66, 0.42)));
@@ -267,6 +267,17 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Res
             Cloud,
         ));
     }
+
+    let tower_scene: Handle<Scene> = asset_server.load("models/tower.glb#Scene0");
+    commands.spawn((
+        SceneRoot(tower_scene),
+        Transform::from_xyz(25.0, 5.0, 20.0).with_scale(Vec3::splat(5.0)),
+    ));
+    let tower_scene2: Handle<Scene> = asset_server.load("models/tower.glb#Scene0");
+    commands.spawn((
+        SceneRoot(tower_scene2),
+        Transform::from_xyz(-27.0, 5.0, 18.0).with_rotation(Quat::from_rotation_y(0.8)).with_scale(Vec3::splat(5.0)),
+    ));
 
     commands.spawn((
         Camera3d::default(),
