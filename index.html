@@ -6,7 +6,7 @@
 <title>Башенки</title>
 <style>
   html,body{margin:0;padding:0;background:#1a2a1a;height:100%;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none}
-  #game{display:block;margin:0 auto;background:#000}
+  #game{display:block;background:#000;width:100vw;height:100vh}
 </style>
 </head>
 <body>
@@ -21,11 +21,25 @@ function resize(){
   const dpr=Math.min(window.devicePixelRatio||1,2);
   const ww=window.innerWidth, wh=window.innerHeight;
   scale=Math.min(ww/VW, wh/VH);
-  canvas.width=VW*scale*dpr; canvas.height=VH*scale*dpr;
-  canvas.style.width=VW*scale+'px'; canvas.style.height=VH*scale+'px';
-  ctx.setTransform(scale*dpr,0,0,scale*dpr,0,0);
+  offX=(ww-VW*scale)/2; offY=(wh-VH*scale)/2;
+  canvas.width=ww*dpr; canvas.height=wh*dpr;
+  canvas.style.width=ww+'px'; canvas.style.height=wh+'px';
+  ctx.setTransform(scale*dpr,0,0,scale*dpr,offX*dpr,offY*dpr);
 }
-window.addEventListener('resize',resize); resize();
+window.addEventListener('resize',resize);
+window.addEventListener('orientationchange',resize); resize();
+
+// ---------- полный экран + автоповорот при входе в игру ----------
+function tryFS(){
+  try{
+    if(document.fullscreenElement||document.webkitFullscreenElement)return;
+    const el=document.documentElement;
+    const lockOr=()=>{try{if(screen.orientation&&screen.orientation.lock)screen.orientation.lock('landscape').catch(()=>{});}catch(e){}};
+    const req=el.requestFullscreen||el.webkitRequestFullscreen;
+    if(req){const pr=req.call(el); if(pr&&pr.then)pr.then(lockOr).catch(()=>{}); else lockOr();}
+    else lockOr();
+  }catch(e){}
+}
 
 // ---------- звук ----------
 let AC=null;
@@ -194,7 +208,7 @@ function drawBG(L,t){
   else if(ph===1){sky.addColorStop(0,'#31427e'); sky.addColorStop(1,'#ff9a4a');}
   else if(ph===3){sky.addColorStop(0,'#4a7ac0'); sky.addColorStop(1,'#ffd9a0');}
   else{sky.addColorStop(0,'#7ec8f5'); sky.addColorStop(1,'#bde6fb');}
-  ctx.fillStyle=sky; ctx.fillRect(0,0,VW,130);
+  ctx.fillStyle=sky; ctx.fillRect(-2000,-2000,VW+4000,2130);
   if(cloudy){
     ctx.fillStyle=wx==='storm'?'#4a505e':(wx==='snow'?'#f0f4f8':'#a8b2bd');
     for(let i=0;i<9;i++){
@@ -251,7 +265,7 @@ function drawBG(L,t){
   ctx.beginPath();ctx.moveTo(0,130);
   for(let x=0;x<=VW;x+=120)ctx.quadraticCurveTo(x+60,86+((x/120)%2)*26,x+120,130);
   ctx.lineTo(VW,140);ctx.lineTo(0,140);ctx.fill();
-  ctx.fillStyle=GR[1]; ctx.fillRect(0,130,VW,VH-130);
+  ctx.fillStyle=GR[1]; ctx.fillRect(-2000,130,VW+4000,3000);
   for(let i=0;i<16;i++){const x=(i*167+70)%VW,y=150+(i*211)%(VH-240),rx=55+((i*31)%45),ry=26+((i*17)%22);
     ctx.fillStyle=GR[2];ctx.beginPath();ctx.ellipse(x,y+4,rx,ry,0,0,7);ctx.fill();
     ctx.fillStyle=GR[1];ctx.beginPath();ctx.ellipse(x-3,y-2,rx*.92,ry*.85,0,0,7);ctx.fill();}
@@ -1077,7 +1091,7 @@ function resumeGame(){
     const g=newGame(sv.idx); if(sv.endless){g.endless=true;}
     for(const k of ['parts','floats','bolts','bullets'])sv.g[k]=[];
     Object.assign(g,sv.g);
-    game=g; state='play'; speed=1; selectedShop=null; selectedTower=null; selectedTowerId=null;
+    game=g; state='play';tryFS();; speed=1; selectedShop=null; selectedTower=null; selectedTowerId=null;
   }catch(e){ localStorage.removeItem('bashenki_save'); }
 }
 setInterval(saveGame,8000);
@@ -1290,7 +1304,7 @@ function update(dt){
   }
 }
 function render(){
-  ctx.clearRect(0,0,VW,VH);
+  ctx.fillStyle='#8ec63f'; ctx.fillRect(-2000,-2000,VW+4000,VH+4000);
   if(state!=='mp')taHideAll();
   if(state==='menu'){renderMenu();return;}
   if(state==='levels'){renderLevels();return;}
@@ -1722,7 +1736,7 @@ function startCustom(cl){
   endlessMode=false;exitAsk=false;customPlay=cl;
   game=newGame(idx); LEVELS.pop();
   game.towers=(cl.towers||[]).map(t=>({kind:t.kind,lvl:1,x:t.x,y:t.y,cd:0,hp:130,maxhp:130}));
-  state='play';selectedShop=null;selectedTower=null;speed=1;
+  state='play';tryFS();;selectedShop=null;selectedTower=null;speed=1;
 }
 function edTapField(px,py){
   if(ed.mode==='path'){
@@ -2106,7 +2120,7 @@ function canPlace(x,y){
 }
 function toGame(ev){
   const r=canvas.getBoundingClientRect();
-  return {x:(ev.clientX-r.left)/scale, y:(ev.clientY-r.top)/scale};
+  return {x:(ev.clientX-r.left-offX)/scale, y:(ev.clientY-r.top-offY)/scale};
 }
 // ---------- сетевая игра (WebRTC, кооп и 1 на 1) ----------
 const rtcCfg={iceServers:[{urls:['stun:stun.l.google.com:19302','stun:stun1.l.google.com:19302']}]};
@@ -2117,9 +2131,9 @@ function mkTA(){ const t=document.createElement('textarea');
   document.body.appendChild(t); return t; }
 const taA=mkTA(), taB=mkTA();
 function taSync(ta,x,y,w,h,val,ro){
-  const r=canvas.getBoundingClientRect(), sx=r.width/VW, sy=r.height/VH;
+  const r=canvas.getBoundingClientRect(), sx=scale, sy=scale;
   ta.style.display='block';
-  ta.style.left=(r.left+x*sx)+'px'; ta.style.top=(r.top+y*sy)+'px';
+  ta.style.left=(r.left+offX+x*sx)+'px'; ta.style.top=(r.top+offY+y*sy)+'px';
   ta.style.width=(w*sx)+'px'; ta.style.height=(h*sy)+'px';
   ta.readOnly=!!ro;
   if(document.activeElement!==ta&&ta.value!==val)ta.value=val;
@@ -2193,7 +2207,7 @@ function startMpGame(){
     game.trees=makeTrees(game.path,12345); setRiver(game);
     game.waveT=1e9; game.spawnClock=0; game.spawnQ=[];
   }
-  game.mp=true; state='play'; selectedShop=null; selectedTower=null; selectedTowerId=null; speed=1; atkMarks=[];
+  game.mp=true; state='play';tryFS();; selectedShop=null; selectedTower=null; selectedTowerId=null; speed=1; atkMarks=[];
   sendWorld();
 }
 function sendWorld(){
@@ -2210,7 +2224,7 @@ function receiveWorld(m){
     time:0,money:110,girls:5,wave:0,waveT:0,spawning:false,spawnQ:[],spawnClock:0,round:m.round||1,
     endless:m.endless,pvp:m.pvp,weather:m.weather||'sun',kills:0,over:false,charged:0,flash:0,
     squadCd:0,magnetCd:0,ab1Cd:0,ab2Cd:0,freezeT:0,mana:40,built:0,wMax:m.waves,seed:1};
-  state='play'; selectedShop=null; selectedTower=null; selectedTowerId=null; speed=1; atkMarks=[];
+  state='play';tryFS();; selectedShop=null; selectedTower=null; selectedTowerId=null; speed=1; atkMarks=[];
 }
 function sendSnap(){
   const g=game; if(!g)return;
@@ -2461,7 +2475,7 @@ canvas.addEventListener('pointerdown',ev=>{
       if(p.x>VW/2+268&&p.x<VW/2+318&&p.y>114&&p.y<160||p.x<VW/2-330||p.x>VW/2+330||p.y<90||p.y>632){menuStats=false;statsDragY=null;return;}
       statsDragY={y:p.y,s:statsScroll}; return;
     }
-    if(p.x>VW/2-180&&p.x<VW/2+180&&p.y>508&&p.y<568){endlessMode=true;exitAsk=false;customPlay=null;levelIdx=0;game=newGame(0);game.endless=true;game.survival=true;state='play';selectedShop=null;selectedTower=null;selectedTowerId=null;speed=1;return;}
+    if(p.x>VW/2-180&&p.x<VW/2+180&&p.y>508&&p.y<568){endlessMode=true;exitAsk=false;customPlay=null;levelIdx=0;game=newGame(0);game.endless=true;game.survival=true;state='play';tryFS();;selectedShop=null;selectedTower=null;selectedTowerId=null;speed=1;return;}
     if(p.y>=236&&p.y<236+3*86){
       const col=Math.floor((p.x-(VW/2-380))/260), row=Math.floor((p.y-236)/86);
       if(col>=0&&col<3&&row>=0&&row<3&&p.x<VW/2-380+col*260+240&&p.y<236+row*86+72){
@@ -2470,7 +2484,7 @@ canvas.addEventListener('pointerdown',ev=>{
         else if(act==='resume'){ if(localStorage.getItem('bashenki_save'))resumeGame(); }
         else if(act==='ed'){newEditor();state='editor';}
         else if(act==='help')state='help';
-        else if(act==='endless'){endlessMode=true;exitAsk=false;customPlay=null;levelIdx=0;game=newGame(0);game.endless=true;state='play';selectedShop=null;selectedTower=null;selectedTowerId=null;speed=1;}
+        else if(act==='endless'){endlessMode=true;exitAsk=false;customPlay=null;levelIdx=0;game=newGame(0);game.endless=true;state='play';tryFS();;selectedShop=null;selectedTower=null;selectedTowerId=null;speed=1;}
         else if(act==='mp'){ mpUI={step:'mode',mode:null,code:'',answer:'',status:''}; state='mp'; }
         else if(act==='stats'){menuStats=true;statsScroll=0;}
       }
@@ -2523,7 +2537,7 @@ canvas.addEventListener('pointerdown',ev=>{
       const i=start+k, col=k%5,row=Math.floor(k/5), x=VW/2+(col-2)*190, y=170+row*105;
       if(p.x>x-72&&p.x<x+72&&p.y>y-30&&p.y<y+36){
         const prog=JSON.parse(localStorage.getItem('bashenki')||'{}');
-        if(i===0||prog['l'+(i-1)]!==undefined){endlessMode=false;exitAsk=false;customPlay=null;levelIdx=i;game=newGame(i);state='play';selectedShop=null;selectedTower=null;speed=1;}
+        if(i===0||prog['l'+(i-1)]!==undefined){endlessMode=false;exitAsk=false;customPlay=null;levelIdx=i;game=newGame(i);state='play';tryFS();;selectedShop=null;selectedTower=null;speed=1;}
         return;
       }
     }
@@ -2536,7 +2550,7 @@ canvas.addEventListener('pointerdown',ev=>{
         else {customPlay=null;state='menu';}
         return;
       }
-      if(p.x>VW/2-260&&p.x<VW/2-20){ if(levelIdx<LEVELS.length-1){exitAsk=false;levelIdx++;game=newGame(levelIdx);state='play';} else state='menu'; }
+      if(p.x>VW/2-260&&p.x<VW/2-20){ if(levelIdx<LEVELS.length-1){exitAsk=false;levelIdx++;game=newGame(levelIdx);state='play';tryFS();;} else state='menu'; }
       else if(p.x>VW/2+20&&p.x<VW/2+260)state='menu';
     }
     return;
@@ -2548,7 +2562,7 @@ canvas.addEventListener('pointerdown',ev=>{
         else {customPlay=null;state='menu';}
         return;
       }
-      if(p.x>VW/2-260&&p.x<VW/2-20){exitAsk=false;game=newGame(levelIdx);game.endless=endlessMode;state='play';selectedShop=null;selectedTower=null;speed=1;}
+      if(p.x>VW/2-260&&p.x<VW/2-20){exitAsk=false;game=newGame(levelIdx);game.endless=endlessMode;state='play';tryFS();;selectedShop=null;selectedTower=null;speed=1;}
       else if(p.x>VW/2+20&&p.x<VW/2+260)state='menu';
     }
     return;
