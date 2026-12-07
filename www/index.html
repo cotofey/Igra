@@ -68,10 +68,10 @@ const ENEMIES={
   slime:{hp:30,speed:55,bounty:4,r:11,color:'#5a9a30',air:false,name:'Слизень'},
   beetle:{hp:55,speed:45,bounty:6,r:12,color:'#7a5220',air:false,name:'Жук'},
   spider:{hp:40,speed:75,bounty:6,r:10,color:'#5a2a7a',air:false,name:'Паук'},
-  bat:{hp:35,speed:80,bounty:6,r:10,color:'#44447e',air:true,name:'Мышь'},
-  wasp:{hp:50,speed:95,bounty:8,r:9,color:'#9a7d18',air:true,name:'Оса'},
+  bat:{hp:35,speed:60,bounty:6,r:10,color:'#44447e',air:true,name:'Мышь'},
+  wasp:{hp:50,speed:68,bounty:8,r:9,color:'#9a7d18',air:true,name:'Оса'},
   ogre:{hp:220,speed:32,bounty:25,r:17,color:'#8e3030',air:false,boss:true,name:'Огр'},
-  wyvern:{hp:260,speed:55,bounty:30,r:16,color:'#2a8a68',air:true,boss:true,name:'Виверна'},
+  wyvern:{hp:260,speed:48,bounty:30,r:16,color:'#2a8a68',air:true,boss:true,name:'Виверна'},
   golem:{hp:900,speed:22,bounty:80,r:28,color:'#3a1a3a',air:false,boss:true,name:'Голем'}
 };
 
@@ -644,12 +644,12 @@ function drawRuin(r){
 }
 function drawEnemy(e){
   const tt=game?game.time:0;
-  const ph=(e.dist||0)*.05;
-  const bob=e.air?Math.sin(tt*3+ph)*2.5:Math.abs(Math.sin(tt*4+ph))*-2.5;
+  const ph=(e.air?0:(e.dist||0)*.05);
+  const bob=e.air?Math.sin(tt*2.2+(e.crS||0))*3:Math.abs(Math.sin(tt*4+ph))*-2.5;
   const y=e.y+bob;
   ctx.fillStyle='rgba(0,0,0,.22)'; ctx.beginPath();ctx.ellipse(e.x,e.y+e.r*.85,e.r*.9,e.r*.3,0,0,7);ctx.fill();
   if(e.air){
-    const fl=Math.sin(tt*9+ph)*0.6;
+    const fl=Math.sin(tt*9+(e.crS||0))*0.6;
     ctx.fillStyle='rgba(30,25,50,.85)';
     for(const s of[-1,1]){
       ctx.beginPath();
@@ -685,9 +685,33 @@ function drawEnemy(e){
     const tx=e.x-e.r*.3+k*(e.r*.6/3);
     ctx.beginPath();ctx.moveTo(tx-2.5,y+e.r*.36-e.r*.21);ctx.lineTo(tx+2.5,y+e.r*.36-e.r*.21);ctx.lineTo(tx,y+e.r*.36-e.r*.02);ctx.closePath();ctx.fill();
   }
-  const w=e.r*2, hp=e.hp/e.maxhp;
-  ctx.fillStyle='rgba(0,0,0,.5)'; ctx.fillRect(e.x-e.r,y-e.r-11,w,6);
-  ctx.fillStyle=hp>.5?'#60d040':hp>.25?'#e0c030':'#e05040'; ctx.fillRect(e.x-e.r,y-e.r-11,w*hp,6);
+  const hp=Math.max(0,e.hp/e.maxhp), dm=1-hp;
+  if(dm>.04){
+    ctx.fillStyle='rgba(25,12,6,'+(dm*.4).toFixed(3)+')';
+    ctx.beginPath();ctx.arc(e.x,y,e.r,0,7);ctx.fill();
+    const nc=1+Math.floor(dm*5), sd=(e.crS||0);
+    ctx.strokeStyle='rgba(15,8,4,.75)'; ctx.lineWidth=Math.max(1.2,e.r*.09);
+    for(let k=0;k<nc;k++){
+      const a=sd*1.7+k*2.4;
+      ctx.beginPath();
+      let px=e.x+Math.cos(a)*e.r, py=y+Math.sin(a)*e.r;
+      ctx.moveTo(px,py);
+      for(let j=1;j<=3;j++){
+        const rr=e.r*(1-j/3.2), aa=a+((j%2)?1:-1)*.45*(((k+j)%3===0)?1.6:1);
+        ctx.lineTo(e.x+Math.cos(aa)*rr,y+Math.sin(aa)*rr);
+      }
+      ctx.stroke();
+    }
+    if(dm>.45){
+      const a2=sd*2.3+.7;
+      ctx.fillStyle='rgba(10,6,3,.5)';
+      ctx.beginPath();ctx.arc(e.x+Math.cos(a2)*e.r*.75,y+Math.sin(a2)*e.r*.75,e.r*(.26+dm*.2),0,7);ctx.fill();
+    }
+    if(dm>.7){
+      ctx.fillStyle='rgba(255,60,40,.5)';
+      ctx.beginPath();ctx.arc(e.x+((sd*13)%2?1:-1)*e.r*.34,y-e.r*.12,e.r*.1,0,7);ctx.fill();
+    }
+  }
 }
 function drawGirl(x,y,i,t){
   const bob=Math.sin(t*4+i)*2;
@@ -915,7 +939,7 @@ function update(dt){
     while(g.spawnQ.length&&g.spawnQ[0].t<=g.spawnClock){
       const s=g.spawnQ.shift(), b=ENEMIES[s.kind];
       const hp=Math.round(b.hp*s.hpm);
-      g.enemies.push({kind:s.kind,x:g.start[0],y:g.start[1],hp,maxhp:hp,speed:b.speed,bounty:b.bounty,r:b.r,color:b.color,air:b.air,dist:0,slow:0,slowT:0});
+      g.enemies.push({kind:s.kind,x:g.start[0],y:g.start[1],hp,maxhp:hp,speed:b.speed,bounty:b.bounty,r:b.r,color:b.color,air:b.air,dist:0,slow:0,slowT:0,crS:(Math.random()*6.28)});
     }
     if(!g.spawnQ.length){g.spawning=false; g.waveT=g.pvp?1e9:((g.endless?g.wave<g.roundWaves:g.wave<g.L.waves.length)?5:0);}
   }
@@ -982,7 +1006,7 @@ function update(dt){
       if(g.girls<=0){g.over=true;state='lose'; addGameStats(g,false); localStorage.removeItem('bashenki_save');}
     } else {
       const pt=pointAt(g.path,e.dist);
-      e.x=pt.x; e.y=pt.y-(e.air?26:0)+(e.air?Math.sin(g.time*3+e.dist)*8:0);
+      e.x=pt.x; e.y=pt.y-(e.air?26:0)+(e.air?Math.sin(g.time*2.2+(e.crS||0))*7:0);
     }
   }
   g.enemies=g.enemies.filter(e=>!e.dead);
