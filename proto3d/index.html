@@ -30,7 +30,7 @@
 </script>
 <script type="module">
 const fill=document.getElementById('fill');
-const resp=await fetch('./bashenki3d_bg.wasm');
+const resp=await fetch('./bashenki3d_bg.wasm?v=1796739864', {cache:'reload'});
 const total=+(resp.headers.get('Content-Length')||0);
 const reader=resp.body.getReader();
 let chunks=[],got=0;
@@ -38,7 +38,7 @@ while(true){const {done,value}=await reader.read();if(done)break;chunks.push(val
   if(total)fill.style.width=Math.min(96,Math.round(got/total*96))+'%';}
 fill.style.width='100%';
 const buf=await new Blob(chunks).arrayBuffer();
-const {default:init}=await import('./bashenki3d.js?v=1796739586');
+const {default:init}=await import('./bashenki3d.js?v=1796739864');
 await init(buf);
 document.getElementById('load').style.opacity='0';
 setTimeout(()=>document.getElementById('load').remove(),700);
