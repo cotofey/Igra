@@ -3,7 +3,8 @@ use bevy::core_pipeline::core_3d::Camera3d;
 use bevy::input::mouse::{MouseMotion, MouseWheel};
 use bevy::ecs::system::SystemParam;
 use std::collections::HashMap;
-use bevy::audio::{AudioPlayer, AudioSource, PlaybackSettings};
+use bevy::audio::{AudioPlayer, AudioSource, PlaybackSettings, Volume};
+use bevy::time::Virtual;
 
 const SKY_DAY: Color = Color::srgb(0.49, 0.75, 0.93);
 const VILLAGE: Vec3 = Vec3::new(21.0, 0.0, 15.0);
@@ -20,7 +21,7 @@ const TREES: [Vec3; 10] = [
 ];
 
 #[derive(Clone, Copy, PartialEq)]
-enum TK { Arrow, Arc, AA, Drum, Tesla }
+enum TK { Arrow, Arc, AA, Drum, Tesla, Mine, Trap }
 
 struct TSpec {
     name: &'static str,
@@ -30,14 +31,17 @@ struct TSpec {
     rate: f32,
     kind: TK,
     splash: f32,
+    desc: &'static str,
 }
 
-const TOWERS: [TSpec; 5] = [
-    TSpec { name: "Башня", cost: 50, range: 9.0, dmg: 12.0, rate: 0.8, kind: TK::Arrow, splash: 0.0 },
-    TSpec { name: "Катапульта", cost: 80, range: 11.0, dmg: 20.0, rate: 2.2, kind: TK::Arc, splash: 2.6 },
-    TSpec { name: "Зенитка", cost: 70, range: 12.0, dmg: 14.0, rate: 0.55, kind: TK::AA, splash: 0.0 },
-    TSpec { name: "Барабан", cost: 60, range: 7.0, dmg: 0.0, rate: 0.0, kind: TK::Drum, splash: 0.0 },
-    TSpec { name: "Тесла", cost: 120, range: 8.0, dmg: 5.0, rate: 0.5, kind: TK::Tesla, splash: 0.0 },
+const TOWERS: [TSpec; 7] = [
+    TSpec { name: "Башня", cost: 50, range: 9.0, dmg: 12.0, rate: 0.8, kind: TK::Arrow, splash: 0.0, desc: "Дальний бой, одна цель" },
+    TSpec { name: "Катапульта", cost: 80, range: 11.0, dmg: 20.0, rate: 2.2, kind: TK::Arc, splash: 2.6, desc: "Бьёт группу, только земля" },
+    TSpec { name: "Зенитка", cost: 70, range: 12.0, dmg: 14.0, rate: 0.55, kind: TK::AA, splash: 0.0, desc: "Сбивает летающих, несколько целей" },
+    TSpec { name: "Барабан", cost: 60, range: 7.0, dmg: 0.0, rate: 0.0, kind: TK::Drum, splash: 0.0, desc: "Замедляет мобов вокруг" },
+    TSpec { name: "Тесла", cost: 120, range: 8.0, dmg: 5.0, rate: 0.5, kind: TK::Tesla, splash: 0.0, desc: "Молнии бьют до 10 врагов в зоне постоянно" },
+    TSpec { name: "Мина", cost: 15, range: 1.2, dmg: 100.0, rate: 0.0, kind: TK::Mine, splash: 1.8, desc: "На дорогу: взрыв ~100 урона по группе" },
+    TSpec { name: "Капкан", cost: 10, range: 1.0, dmg: 0.0, rate: 0.0, kind: TK::Trap, splash: 0.0, desc: "На дорогу: держит монстра 3 секунды" },
 ];
 
 #[derive(Resource)]
@@ -143,6 +147,7 @@ struct Abil {
 #[derive(Resource)]
 struct Sfx {
     h: [Handle<AudioSource>; 7],
+    music: Handle<AudioSource>,
 }
 
 const S_SHOOT: usize = 0;
@@ -214,6 +219,7 @@ struct Enemy {
     reward: i32,
     boss: bool,
     bs: Vec3,
+    hold: f32,
 }
 
 #[derive(Component)]
@@ -239,7 +245,7 @@ struct Proj {
 }
 
 #[derive(Component)]
-struct CoinFx(pub f32, pub f32);
+struct CoinFx(pub f32, pub f32, pub Vec3);
 
 #[derive(Component)]
 struct BoltFx(pub f32);
@@ -263,20 +269,6 @@ struct Cloud;
 #[derive(Component)]
 struct Ghost;
 
-#[derive(Component)]
-struct HudStats;
-
-#[derive(Component)]
-struct HudBuild;
-
-#[derive(Component)]
-struct HudMsg;
-
-#[derive(Component)]
-struct HudHelp;
-
-#[derive(Component)]
-struct HudAbil;
 
 const SR: f32 = 22050.0;
 
@@ -364,6 +356,555 @@ fn play(commands: &mut Commands, s: &Sfx, i: usize) {
     commands.spawn((AudioPlayer(s.h[i].clone()), PlaybackSettings::DESPAWN));
 }
 
+fn sfx_music() -> AudioSource {
+    let mut v: Vec<f32> = Vec::new();
+    for ch in [[110.0f32, 220.0, 261.6, 329.6], [87.3, 174.6, 261.6, 349.2], [98.0, 196.0, 293.7, 392.0], [73.4, 146.8, 220.0, 293.7]] {
+        let seg = (2.0 * SR) as usize;
+        let mut buf = vec![0.0f32; seg];
+        for (ni, f) in ch.iter().enumerate() {
+            for i in 0..seg {
+                let t = i as f32 / SR;
+                let env = if ni == 0 { 0.5 } else { (-(t * 1.5).exp()) * (0.6 + 0.4 * (t * 2.0 + ni as f32).sin().abs()) };
+                buf[i] += (t * f * std::f32::consts::TAU).sin() * 0.06 * env;
+            }
+        }
+        v.extend(buf);
+    }
+    wav_src(&v)
+}
+
+const BTN_BG: Color = Color::srgb(0.5, 0.34, 0.16);
+const BTN_BG_ON: Color = Color::srgb(0.68, 0.47, 0.2);
+const BTN_BORDER: Color = Color::srgb(0.22, 0.14, 0.06);
+const PANEL_BG: Color = Color::srgba(0.32, 0.2, 0.09, 0.95);
+const OVERLAY_BG: Color = Color::srgba(0.0, 0.0, 0.0, 0.5);
+
+#[derive(Resource)]
+struct SelTower(pub Option<Entity>);
+
+#[derive(Resource)]
+struct SpeedRes(pub f32);
+
+#[derive(Resource)]
+struct UiState {
+    confirm: bool,
+    help: bool,
+    stats: bool,
+}
+
+#[derive(Resource)]
+struct StatsRes {
+    kills: u32,
+    built: u32,
+    upg: u32,
+    earned: i32,
+}
+
+#[derive(Resource)]
+struct StartReq(pub bool);
+
+#[derive(Resource)]
+struct MusicHandle(pub Option<Entity>);
+
+#[derive(Component, Clone, Copy)]
+enum Btn {
+    Play, Help, Stats, Sound,
+    Tower(usize), Upg, Sell,
+    Magnet, Freeze, Speed,
+    Menu, Yes, No,
+}
+
+#[derive(Component, Clone, Copy)]
+struct BtnText(pub Btn);
+
+#[derive(Component, Clone, Copy)]
+struct PanelKind(pub u8);
+
+#[derive(Component)] struct TopText;
+#[derive(Component)] struct DescText;
+#[derive(Component)] struct CenterText;
+#[derive(Component)] struct MenuTitleText;
+#[derive(Component)] struct MenuSubText;
+#[derive(Component)] struct HelpText;
+#[derive(Component)] struct StatsText;
+#[derive(Component)] struct TowerText;
+
+fn ui_text(commands: &mut Commands, font: &Handle<Font>, label: &str, fs: f32, color: Color, marker: impl Component) -> Entity {
+    commands.spawn((
+        Text::new(label),
+        TextFont { font: font.clone(), font_size: fs, ..default() },
+        TextColor(color),
+        marker,
+    )).id()
+}
+
+fn ui_btn(commands: &mut Commands, font: &Handle<Font>, label: &str, kind: Btn, w: f32, h: f32, fs: f32) -> Entity {
+    let k = kind;
+    let b = commands.spawn((
+        Button,
+        Node {
+            width: Val::Px(w),
+            height: Val::Px(h),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            margin: UiRect::horizontal(Val::Px(3.0)),
+            border: UiRect::all(Val::Px(2.0)),
+            ..default()
+        },
+        BackgroundColor(BTN_BG),
+        BorderColor(BTN_BORDER),
+        BorderRadius::all(Val::Px(8.0)),
+        k,
+    )).id();
+    let t = commands.spawn((
+        Text::new(label),
+        TextFont { font: font.clone(), font_size: fs, ..default() },
+        TextColor(Color::srgb(1.0, 0.92, 0.7)),
+        BtnText(k),
+    )).id();
+    commands.entity(b).add_child(t);
+    b
+}
+
+fn ui_panel(commands: &mut Commands, node: Node, bg: Color, kind: u8, shown: bool) -> Entity {
+    let mut node = node;
+    node.border = UiRect::all(Val::Px(3.0));
+    if !shown {
+        node.display = Display::None;
+    }
+    commands.spawn((
+        node,
+        BackgroundColor(bg),
+        BorderColor(BTN_BORDER),
+        BorderRadius::all(Val::Px(12.0)),
+        PanelKind(kind),
+    )).id()
+}
+
+fn build_ui(commands: &mut Commands, font: &Handle<Font>) {
+    let menu = ui_panel(commands, Node {
+        position_type: PositionType::Absolute,
+        left: Val::Percent(34.0), right: Val::Percent(34.0),
+        top: Val::Percent(12.0), bottom: Val::Percent(12.0),
+        flex_direction: FlexDirection::Column,
+        align_items: AlignItems::Center,
+        justify_content: JustifyContent::Center,
+        ..default()
+    }, PANEL_BG, 0, true);
+    let t1 = ui_text(commands, font, "БАШЕНКИ 3D", 36.0, Color::srgb(1.0, 0.85, 0.4), MenuTitleText);
+    let t2 = ui_text(commands, font, "Защити деревню от монстров!", 15.0, Color::srgb(0.9, 0.85, 0.7), MenuSubText);
+    let b1 = ui_btn(commands, font, "Играть", Btn::Play, 220.0, 46.0, 22.0);
+    let b2 = ui_btn(commands, font, "Как играть", Btn::Help, 220.0, 40.0, 18.0);
+    let b3 = ui_btn(commands, font, "Статистика", Btn::Stats, 220.0, 40.0, 18.0);
+    let b4 = ui_btn(commands, font, "Звук: вкл", Btn::Sound, 220.0, 40.0, 18.0);
+    for c in [t1, t2, b1, b2, b3, b4] {
+        commands.entity(menu).add_child(c);
+    }
+
+    let top = commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(8.0), left: Val::Px(120.0), right: Val::Px(120.0),
+            justify_content: JustifyContent::Center,
+            padding: UiRect::all(Val::Px(6.0)),
+            border: UiRect::all(Val::Px(2.0)),
+            ..default()
+        },
+        BackgroundColor(PANEL_BG),
+        BorderColor(BTN_BORDER),
+        BorderRadius::all(Val::Px(8.0)),
+        PanelKind(7),
+    )).id();
+    let tt = ui_text(commands, font, " ", 19.0, Color::srgb(1.0, 0.95, 0.75), TopText);
+    commands.entity(top).add_child(tt);
+
+    let mb = commands.spawn((
+        Node { position_type: PositionType::Absolute, top: Val::Px(8.0), left: Val::Px(12.0), ..default() },
+        PanelKind(5),
+    )).id();
+    let mbtn = ui_btn(commands, font, "Меню", Btn::Menu, 72.0, 34.0, 16.0);
+    commands.entity(mb).add_child(mbtn);
+
+    let bb = commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            bottom: Val::Px(8.0), left: Val::Px(0.0), right: Val::Px(0.0),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::FlexEnd,
+            flex_direction: FlexDirection::Row,
+            ..default()
+        },
+        PanelKind(6),
+    )).id();
+    for (i, sp) in TOWERS.iter().enumerate() {
+        let b = ui_btn(commands, font, &format!("{}. {}
+{}", i + 1, sp.name, sp.cost), Btn::Tower(i), 92.0, 48.0, 14.0);
+        commands.entity(bb).add_child(b);
+    }
+
+    let desc = commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            bottom: Val::Px(64.0), left: Val::Px(0.0), right: Val::Px(0.0),
+            justify_content: JustifyContent::Center,
+            padding: UiRect::all(Val::Px(4.0)),
+            border: UiRect::all(Val::Px(2.0)),
+            ..default()
+        },
+        BackgroundColor(PANEL_BG),
+        BorderColor(BTN_BORDER),
+        BorderRadius::all(Val::Px(8.0)),
+        PanelKind(8),
+    )).id();
+    let dt = ui_text(commands, font, " ", 15.0, Color::srgb(1.0, 0.95, 0.8), DescText);
+    commands.entity(desc).add_child(dt);
+
+    let ab = commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            bottom: Val::Px(64.0), left: Val::Px(10.0),
+            flex_direction: FlexDirection::Column,
+            ..default()
+        },
+        PanelKind(5),
+    )).id();
+    let m1 = ui_btn(commands, font, "Магнит (M)", Btn::Magnet, 130.0, 34.0, 15.0);
+    let m2 = ui_btn(commands, font, "Заморозка (F)", Btn::Freeze, 130.0, 34.0, 15.0);
+    let m3 = ui_btn(commands, font, "Скорость x1", Btn::Speed, 130.0, 34.0, 15.0);
+    for c in [m1, m2, m3] {
+        commands.entity(ab).add_child(c);
+    }
+
+    let center = commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Percent(26.0), left: Val::Px(0.0), right: Val::Px(0.0),
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+    )).id();
+    let ct = ui_text(commands, font, " ", 22.0, Color::srgb(1.0, 1.0, 1.0), CenterText);
+    commands.entity(center).add_child(ct);
+
+    let tp = ui_panel(commands, Node {
+        position_type: PositionType::Absolute,
+        right: Val::Px(12.0), top: Val::Percent(28.0),
+        width: Val::Px(215.0),
+        flex_direction: FlexDirection::Column,
+        align_items: AlignItems::Center,
+        padding: UiRect::all(Val::Px(10.0)),
+        ..default()
+    }, PANEL_BG, 4, false);
+    let twt = ui_text(commands, font, " ", 16.0, Color::srgb(1.0, 0.92, 0.7), TowerText);
+    let bup = ui_btn(commands, font, "Улучшить", Btn::Upg, 180.0, 38.0, 17.0);
+    let bsl = ui_btn(commands, font, "Снести (+60%)", Btn::Sell, 180.0, 38.0, 17.0);
+    for c in [twt, bup, bsl] {
+        commands.entity(tp).add_child(c);
+    }
+
+    let cf = ui_panel(commands, Node {
+        position_type: PositionType::Absolute,
+        left: Val::Px(0.0), right: Val::Px(0.0), top: Val::Px(0.0), bottom: Val::Px(0.0),
+        flex_direction: FlexDirection::Column,
+        align_items: AlignItems::Center,
+        justify_content: JustifyContent::Center,
+        ..default()
+    }, OVERLAY_BG, 3, false);
+    let cft = ui_text(commands, font, "Выйти в меню? Прогресс дня будет потерян.", 18.0, Color::srgb(1.0, 0.95, 0.8), MenuSubText);
+    let cfy = ui_btn(commands, font, "Выйти", Btn::Yes, 120.0, 40.0, 18.0);
+    let cfn = ui_btn(commands, font, "Остаться", Btn::No, 120.0, 40.0, 18.0);
+    for c in [cft, cfy, cfn] {
+        commands.entity(cf).add_child(c);
+    }
+
+    let mut help_s = String::from("ЛКМ — поставить башню / клик по башне — панель улучшения
+Клик по монетке на земле — собрать · ПКМ — снести башню
+Зажать ЛКМ/ПКМ и водить мышкой — вращать камеру
+Колесо — зум · Esc — выход в меню (с подтверждением)
+M — магнит · F — заморозка
+
+Башни:
+");
+    for (i, sp) in TOWERS.iter().enumerate() {
+        help_s.push_str(&format!("{}. {} ({} монет) — {}
+", i + 1, sp.name, sp.cost, sp.desc));
+    }
+    let hp = ui_panel(commands, Node {
+        position_type: PositionType::Absolute,
+        left: Val::Px(0.0), right: Val::Px(0.0), top: Val::Px(0.0), bottom: Val::Px(0.0),
+        flex_direction: FlexDirection::Column,
+        align_items: AlignItems::Center,
+        justify_content: JustifyContent::Center,
+        ..default()
+    }, OVERLAY_BG, 1, false);
+    let hpt = ui_text(commands, font, &help_s, 15.0, Color::srgb(1.0, 0.95, 0.85), HelpText);
+    let hpb = ui_btn(commands, font, "Закрыть", Btn::Help, 140.0, 36.0, 17.0);
+    commands.entity(hp).add_child(hpt);
+    commands.entity(hp).add_child(hpb);
+
+    let sp = ui_panel(commands, Node {
+        position_type: PositionType::Absolute,
+        left: Val::Px(0.0), right: Val::Px(0.0), top: Val::Px(0.0), bottom: Val::Px(0.0),
+        flex_direction: FlexDirection::Column,
+        align_items: AlignItems::Center,
+        justify_content: JustifyContent::Center,
+        ..default()
+    }, OVERLAY_BG, 2, false);
+    let spt = ui_text(commands, font, " ", 17.0, Color::srgb(1.0, 0.95, 0.85), StatsText);
+    let spb = ui_btn(commands, font, "Закрыть", Btn::Stats, 140.0, 36.0, 17.0);
+    commands.entity(sp).add_child(spt);
+    commands.entity(sp).add_child(spb);
+}
+
+#[derive(SystemParam)]
+struct GameRes<'w> {
+    phase: ResMut<'w, PhaseRes>,
+    eco: ResMut<'w, Eco>,
+    sel: ResMut<'w, Sel>,
+    selt: ResMut<'w, SelTower>,
+    abil: ResMut<'w, Abil>,
+    speed: ResMut<'w, SpeedRes>,
+    uis: ResMut<'w, UiState>,
+    msg: ResMut<'w, Msg>,
+    stats: ResMut<'w, StatsRes>,
+    music: ResMut<'w, MusicHandle>,
+    occ: ResMut<'w, Occupied>,
+    start: ResMut<'w, StartReq>,
+}
+
+fn ui_sys(
+    mut commands: Commands,
+    mut g: GameRes,
+    mut interactions: Query<(&Interaction, &Btn), Changed<Interaction>>,
+    mut towers_q: Query<(Entity, &mut Transform, &mut Tower)>,
+    coins_q: Query<(Entity, &CoinFx)>,
+    sfx: Res<Sfx>,
+) {
+    for (inter, btn) in interactions.iter_mut() {
+        if *inter != Interaction::Pressed {
+            continue;
+        }
+        match *btn {
+            Btn::Play => {
+                g.uis.confirm = false;
+                g.uis.help = false;
+                g.uis.stats = false;
+                g.start.0 = true;
+                play(&mut commands, &sfx, S_WIN);
+            }
+            Btn::Help => { g.uis.help = !g.uis.help; play(&mut commands, &sfx, S_COIN); }
+            Btn::Stats => { g.uis.stats = !g.uis.stats; play(&mut commands, &sfx, S_COIN); }
+            Btn::Sound => {
+                if let Some(me) = g.music.0.take() {
+                    commands.entity(me).try_despawn();
+                } else {
+                    let me = commands.spawn((AudioPlayer(sfx.music.clone()), PlaybackSettings::LOOP.with_volume(Volume::Linear(0.3)))).id();
+                    g.music.0 = Some(me);
+                }
+                play(&mut commands, &sfx, S_COIN);
+            }
+            Btn::Tower(n) => { g.sel.0 = Some(n); g.selt.0 = None; play(&mut commands, &sfx, S_COIN); }
+            Btn::Upg => {
+                if let Some(te) = g.selt.0 {
+                    if let Ok((_, mut ttr, mut tw)) = towers_q.get_mut(te) {
+                        if upgrade_tower(&mut ttr, &mut tw, &mut g.eco, &mut g.msg) {
+                            g.stats.upg += 1;
+                            play(&mut commands, &sfx, S_COIN);
+                        }
+                    }
+                }
+            }
+            Btn::Sell => {
+                if let Some(te) = g.selt.0 {
+                    if let Ok((e2, _, tw)) = towers_q.get_mut(te) {
+                        let back = tw.invested * 6 / 10;
+                        let cell = tw.cell;
+                        g.eco.money += back;
+                        g.msg.text = format!("{} снесена: +{} монет", TOWERS[tw.kind].name, back);
+                        g.msg.t = 1.5;
+                        g.occ.0.remove(&cell);
+                        commands.entity(e2).try_despawn();
+                        g.selt.0 = None;
+                        play(&mut commands, &sfx, S_COIN);
+                    }
+                }
+            }
+            Btn::Magnet => {
+                if g.abil.magnet_cd <= 0.0 && g.phase.0 == Phase::Play {
+                    let mut sum = 0.0f32;
+                    let mut n = 0;
+                    for (e, c) in coins_q.iter() {
+                        sum += c.1;
+                        commands.entity(e).try_despawn();
+                        n += 1;
+                    }
+                    if n > 0 {
+                        g.eco.money += sum as i32;
+                        g.abil.magnet_cd = 10.0;
+                        g.msg.text = format!("Магнит: +{} монет!", sum as i32);
+                        g.msg.t = 1.5;
+                        play(&mut commands, &sfx, S_COIN);
+                    }
+                }
+            }
+            Btn::Freeze => {
+                if g.abil.freeze_cd <= 0.0 && g.phase.0 == Phase::Play {
+                    g.abil.freeze_t = 3.0;
+                    g.abil.freeze_cd = 40.0;
+                    g.msg.text = "Заморозка! Монстры стоят 3 сек.".to_string();
+                    g.msg.t = 2.0;
+                    play(&mut commands, &sfx, S_ZAP);
+                }
+            }
+            Btn::Speed => {
+                g.speed.0 = if g.speed.0 >= 5.0 { 1.0 } else if g.speed.0 >= 3.0 { 5.0 } else { 3.0 };
+                play(&mut commands, &sfx, S_COIN);
+            }
+            Btn::Menu => { g.uis.confirm = true; play(&mut commands, &sfx, S_COIN); }
+            Btn::Yes => {
+                g.uis.confirm = false;
+                g.selt.0 = None;
+                g.phase.0 = Phase::Menu;
+                play(&mut commands, &sfx, S_COIN);
+            }
+            Btn::No => { g.uis.confirm = false; play(&mut commands, &sfx, S_COIN); }
+        }
+    }
+}
+
+fn start_req_sys(
+    mut commands: Commands,
+    mut req: ResMut<StartReq>,
+    mut eco: ResMut<Eco>,
+    mut wave: ResMut<Wave>,
+    mut phase: ResMut<PhaseRes>,
+    mut occ: ResMut<Occupied>,
+    mut msg: ResMut<Msg>,
+    enemies: Query<Entity, With<Enemy>>,
+    towers: Query<Entity, With<Tower>>,
+    projs: Query<Entity, With<Proj>>,
+    coins: Query<(Entity, &CoinFx)>,
+    bolts: Query<Entity, With<BoltFx>>,
+    mut clear: ResMut<ClearColor>,
+    mut amb: ResMut<AmbientLight>,
+    mut sunst: ResMut<SunState>,
+    mut weather: ResMut<Weather>,
+) {
+    if !req.0 {
+        return;
+    }
+    req.0 = false;
+    let tower_ids: Vec<Entity> = towers.iter().collect();
+    start_game(
+        &mut commands, &mut eco, &mut wave, &mut phase, &mut occ, &mut msg,
+        &enemies, &tower_ids, &projs, &coins, &bolts, &mut clear, &mut amb, &mut sunst, &mut weather,
+    );
+}
+
+fn ui_visual(
+    eco: Res<Eco>,
+    phase: Res<PhaseRes>,
+    wave: Res<Wave>,
+    sel: Res<Sel>,
+    selt: Res<SelTower>,
+    abil: Res<Abil>,
+    speed: Res<SpeedRes>,
+    uis: Res<UiState>,
+    stats: Res<StatsRes>,
+    weather: Res<Weather>,
+    msg: Res<Msg>,
+    music: Res<MusicHandle>,
+    towers: Query<&Tower>,
+    mut texts: Query<(&mut Text, Option<&TopText>, Option<&DescText>, Option<&CenterText>, Option<&MenuTitleText>, Option<&MenuSubText>, Option<&StatsText>, Option<&TowerText>, Option<&BtnText>)>,
+    mut btns: Query<(&Btn, &mut BackgroundColor, &mut BorderColor)>,
+    mut panels: Query<(&mut Node, &PanelKind)>,
+) {
+    for (mut node, pk) in panels.iter_mut() {
+        let show = match pk.0 {
+            0 => phase.0 != Phase::Play,
+            1 => uis.help,
+            2 => uis.stats,
+            3 => uis.confirm && phase.0 == Phase::Play,
+            4 => selt.0.is_some() && phase.0 == Phase::Play,
+            _ => phase.0 == Phase::Play,
+        };
+        let d = if show { Display::Flex } else { Display::None };
+        if node.display != d {
+            node.display = d;
+        }
+    }
+    for (mut t, top, desc, center, mtitle, msub, st, tw, bt) in texts.iter_mut() {
+        if top.is_some() {
+            t.0 = format!("Монеты: {}   Жизни: {}   День: {}   Погода: {}", eco.money, eco.lives, eco.round.max(1), WNAMES[weather.kind]);
+        }
+        if desc.is_some() {
+            t.0 = match sel.0 {
+                Some(n) => format!("{} ({} монет): {}", TOWERS[n].name, TOWERS[n].cost, TOWERS[n].desc),
+                None => "Выбери башню внизу · M — магнит · F — заморозка · клик по башне — улучшить/снести".to_string(),
+            };
+        }
+        if center.is_some() {
+            t.0 = match phase.0 {
+                Phase::Menu | Phase::Lose => String::new(),
+                Phase::Play => {
+                    if msg.t > 0.0 {
+                        msg.text.clone()
+                    } else if wave.breaking {
+                        format!("День {} через {} с", eco.round + 1, (wave.break_t.ceil() as i32).max(1))
+                    } else {
+                        String::new()
+                    }
+                }
+            };
+        }
+        if mtitle.is_some() {
+            t.0 = if phase.0 == Phase::Lose { "Деревня разрушена!".to_string() } else { "БАШЕНКИ 3D".to_string() };
+        }
+        if msub.is_some() {
+            t.0 = if phase.0 == Phase::Lose { "Нажми «Играть», чтобы начать заново".to_string() } else { "Защити деревню от монстров!".to_string() };
+        }
+        if st.is_some() {
+            t.0 = format!(
+                "Дней защитано: {}
+Мобов убито: {}
+Башен построено: {}
+Улучшений: {}
+Монет заработано: {}",
+                eco.round.max(0), stats.kills, stats.built, stats.upg, stats.earned
+            );
+        }
+        if tw.is_some() {
+            t.0 = selt.0
+                .and_then(|e| towers.get(e).ok())
+                .map(|t2| format!("{} · ур. {}
+Улучши или снеси башню", TOWERS[t2.kind].name, t2.lvl))
+                .unwrap_or_default();
+        }
+        if let Some(b) = bt {
+            t.0 = match b.0 {
+                Btn::Play => if phase.0 == Phase::Lose { "Заново".to_string() } else { "Играть".to_string() },
+                Btn::Sound => if music.0.is_some() { "Звук: вкл".to_string() } else { "Звук: выкл".to_string() },
+                Btn::Speed => format!("Скорость x{}", speed.0 as i32),
+                Btn::Magnet => if abil.magnet_cd > 0.0 { format!("Магнит {:.0}с", abil.magnet_cd) } else { "Магнит (M)".to_string() },
+                Btn::Freeze => if abil.freeze_t > 0.0 { "ЗАМОРОЗКА!".to_string() } else if abil.freeze_cd > 0.0 { format!("Заморозка {:.0}с", abil.freeze_cd) } else { "Заморозка (F)".to_string() },
+                _ => continue,
+            };
+        }
+    }
+    for (b, mut bg, _) in btns.iter_mut() {
+        if let Btn::Tower(n) = b {
+            let want = if sel.0 == Some(*n) { BTN_BG_ON } else { BTN_BG };
+            if bg.0 != want {
+                bg.0 = want;
+            }
+        }
+    }
+}
+
+fn speed_sys(mut time: ResMut<Time<Virtual>>, speed: Res<SpeedRes>) {
+    time.set_relative_speed(speed.0);
+}
+
 fn main() {
     App::new()
         .add_plugins(DefaultPlugins)
@@ -376,6 +917,12 @@ fn main() {
         .insert_resource(SunState { pos: Vec3::new(18.0, 30.0, 10.0), ill: 18000.0, color: Color::srgb(1.0, 0.98, 0.92), base_clear: SKY_DAY, base_br: 900.0, base_acol: Color::srgb(0.85, 0.9, 1.0) })
         .insert_resource(Weather { kind: 0, flash: 0.0, next: 3.0 })
         .insert_resource(Abil { freeze_t: 0.0, freeze_cd: 0.0, magnet_cd: 0.0 })
+        .insert_resource(SelTower(None))
+        .insert_resource(SpeedRes(1.0))
+        .insert_resource(UiState { confirm: false, help: false, stats: false })
+        .insert_resource(StatsRes { kills: 0, built: 0, upg: 0, earned: 0 })
+        .insert_resource(StartReq(false))
+        .insert_resource(MusicHandle(None))
         .insert_resource(PhaseRes(Phase::Menu))
         .insert_resource(Eco { money: 0, lives: 0, round: 0 })
         .insert_resource(Wave { to_spawn: 0, spawned: 0, timer: 0.0, break_t: 0.0, breaking: true })
@@ -399,6 +946,8 @@ fn main() {
         .add_systems(
             Update,
             (
+                ui_sys,
+                start_req_sys,
                 input_play,
                 camera_ctrl,
                 wave_sys,
@@ -410,7 +959,8 @@ fn main() {
                 reap,
                 fx_sys,
                 ghost_sys,
-                hud_sys,
+                ui_visual,
+                speed_sys,
                 sun_apply,
             )
                 .chain(),
@@ -443,31 +993,6 @@ fn add_box(
         MeshMaterial3d(material),
         Transform::from_translation(pos).with_rotation(Quat::from_rotation_y(yaw)),
     ));
-}
-
-fn mk(
-    commands: &mut Commands,
-    font: &Handle<Font>,
-    pos: Node,
-    color: Color,
-    justify: Option<JustifyText>,
-    marker: impl Component,
-) {
-    let mut pos = pos;
-    pos.border = UiRect::all(Val::Px(2.0));
-    let mut e = commands.spawn((
-        pos,
-        BackgroundColor(Color::srgba(0.4, 0.26, 0.12, 0.85)),
-        BorderColor(Color::srgb(0.22, 0.14, 0.06)),
-        BorderRadius::all(Val::Px(8.0)),
-        Text::new(" "),
-        TextFont { font: font.clone(), font_size: 19.0, ..default() },
-        TextColor(color),
-        marker,
-    ));
-    if let Some(j) = justify {
-        e.insert(TextLayout { justify: j, ..default() });
-    }
 }
 
 fn setup(
@@ -536,6 +1061,7 @@ fn setup(
         },
     });
 
+    let music_h = audio.add(sfx_music());
     commands.insert_resource(Sfx {
         h: [
             audio.add(sfx_shoot()),
@@ -546,7 +1072,13 @@ fn setup(
             audio.add(sfx_win()),
             audio.add(sfx_thunder()),
         ],
+        music: music_h.clone(),
     });
+    let music = commands.spawn((
+        AudioPlayer(music_h),
+        PlaybackSettings::LOOP.with_volume(Volume::Linear(0.3)),
+    )).id();
+    commands.insert_resource(MusicHandle(Some(music)));
 
     let ground_m = box_mesh(&mut meshes, 64.0, 0.4, 64.0);
     add_box(&mut commands, ground_m, m.grass.clone(), Vec3::new(0.0, -0.2, 0.0), 0.0);
@@ -583,11 +1115,6 @@ fn setup(
     add_box(&mut commands, river_m, m.water.clone(), Vec3::new(0.0, 0.05, 0.0), 0.0);
     let bridge_m = box_mesh(&mut meshes, 4.2, 0.3, 7.0);
     add_box(&mut commands, bridge_m, m.wood_d.clone(), Vec3::new(-2.0, 0.18, 0.0), 0.0);
-
-    let mine_m = box_mesh(&mut meshes, 1.2, 0.35, 1.2);
-    add_box(&mut commands, mine_m, m.metal.clone(), Vec3::new(-17.5, 0.16, -6.0), 0.4);
-    let trap_m = box_mesh(&mut meshes, 1.6, 0.12, 1.6);
-    add_box(&mut commands, trap_m, m.wood.clone(), Vec3::new(-2.0, 0.13, -3.0), 0.2);
 
     for (i, sp) in TREES.iter().enumerate() {
         let s = 0.8 + (i * 13 % 5) as f32 * 0.14;
@@ -694,78 +1221,7 @@ fn setup(
         Sun,
     ));
 
-    mk(
-        &mut commands,
-        &font,
-        Node {
-            position_type: PositionType::Absolute,
-            top: Val::Px(8.0),
-            left: Val::Px(12.0),
-            padding: UiRect::all(Val::Px(5.0)),
-            ..default()
-        },
-        Color::srgb(1.0, 0.95, 0.75),
-        None,
-        HudStats,
-    );
-    mk(
-        &mut commands,
-        &font,
-        Node {
-            position_type: PositionType::Absolute,
-            top: Val::Px(8.0),
-            right: Val::Px(12.0),
-            padding: UiRect::all(Val::Px(5.0)),
-            ..default()
-        },
-        Color::srgb(0.85, 0.95, 1.0),
-        None,
-        HudBuild,
-    );
-    mk(
-        &mut commands,
-        &font,
-        Node {
-            position_type: PositionType::Absolute,
-            top: Val::Percent(30.0),
-            left: Val::Px(0.0),
-            right: Val::Px(0.0),
-            justify_content: JustifyContent::Center,
-            ..default()
-        },
-        Color::srgb(1.0, 1.0, 1.0),
-        Some(JustifyText::Center),
-        HudMsg,
-    );
-    mk(
-        &mut commands,
-        &font,
-        Node {
-            position_type: PositionType::Absolute,
-            bottom: Val::Px(6.0),
-            left: Val::Px(0.0),
-            right: Val::Px(0.0),
-            justify_content: JustifyContent::Center,
-            ..default()
-        },
-        Color::srgba(1.0, 1.0, 1.0, 0.75),
-        Some(JustifyText::Center),
-        HudHelp,
-    );
-    mk(
-        &mut commands,
-        &font,
-        Node {
-            position_type: PositionType::Absolute,
-            bottom: Val::Px(40.0),
-            left: Val::Px(12.0),
-            padding: UiRect::all(Val::Px(5.0)),
-            ..default()
-        },
-        Color::srgb(1.0, 0.9, 0.7),
-        None,
-        HudAbil,
-    );
+    build_ui(&mut commands, &font);
 }
 
 fn weather_sys(
@@ -996,7 +1452,6 @@ fn build_tower(commands: &mut Commands, a: &GameAssets, kind: usize, pos: Vec3, 
     let cost = TOWERS[kind].cost;
     let e = commands
         .spawn((
-            Mesh3d(cube.clone()),
             Visibility::Visible,
             Transform::from_translation(pos),
             Tower { kind, lvl: 1, cd: 0.0, invested: cost, cell },
@@ -1043,6 +1498,18 @@ fn build_tower(commands: &mut Commands, a: &GameAssets, kind: usize, pos: Vec3, 
                 p.spawn((Mesh3d(sphere.clone()), MeshMaterial3d(m.bolt.clone()), Transform::from_xyz(0.0, 2.8, 0.0).with_scale(Vec3::splat(0.7))));
             });
         }
+        TK::Mine => {
+            commands.entity(e).with_children(|p| {
+                p.spawn((Mesh3d(cyl.clone()), MeshMaterial3d(m.metal.clone()), Transform::from_xyz(0.0, 0.15, 0.0).with_scale(Vec3::new(1.4, 0.18, 1.4))));
+                p.spawn((Mesh3d(cyl.clone()), MeshMaterial3d(m.red.clone()), Transform::from_xyz(0.0, 0.27, 0.0).with_scale(Vec3::new(0.35, 0.1, 0.35))));
+            });
+        }
+        TK::Trap => {
+            commands.entity(e).with_children(|p| {
+                p.spawn((Mesh3d(cube.clone()), MeshMaterial3d(m.wood.clone()), Transform::from_xyz(0.0, 0.1, 0.0).with_scale(Vec3::new(1.6, 0.12, 1.6))));
+                p.spawn((Mesh3d(cube.clone()), MeshMaterial3d(m.metal.clone()), Transform::from_xyz(0.0, 0.32, 0.0).with_scale(Vec3::new(1.3, 0.3, 0.2))));
+            });
+        }
     }
     e
 }
@@ -1052,7 +1519,6 @@ struct PlayIn<'w, 's> {
     commands: Commands<'w, 's>,
     phase: ResMut<'w, PhaseRes>,
     eco: ResMut<'w, Eco>,
-    wave: ResMut<'w, Wave>,
     occ: ResMut<'w, Occupied>,
     sel: ResMut<'w, Sel>,
     msg: ResMut<'w, Msg>,
@@ -1060,17 +1526,14 @@ struct PlayIn<'w, 's> {
     keys: Res<'w, ButtonInput<KeyCode>>,
     q_window: Query<'w, 's, &'static Window>,
     q_cam: Query<'w, 's, (&'static Camera, &'static GlobalTransform), With<Camera3d>>,
-    enemies: Query<'w, 's, Entity, With<Enemy>>,
     towers_q: Query<'w, 's, (Entity, &'static mut Transform, &'static mut Tower)>,
-    projs: Query<'w, 's, Entity, With<Proj>>,
     coins: Query<'w, 's, (Entity, &'static CoinFx)>,
-    bolts: Query<'w, 's, Entity, With<BoltFx>>,
     sfx: Res<'w, Sfx>,
     abil: ResMut<'w, Abil>,
-    weather: ResMut<'w, Weather>,
-    clear: ResMut<'w, ClearColor>,
-    amb: ResMut<'w, AmbientLight>,
-    sunst: ResMut<'w, SunState>,
+    interactions: Query<'w, 's, &'static Interaction>,
+    selt: ResMut<'w, SelTower>,
+    uis: ResMut<'w, UiState>,
+    stats: ResMut<'w, StatsRes>,
     assets: Option<Res<'w, GameAssets>>,
     road: Res<'w, Road>,
 }
@@ -1084,7 +1547,6 @@ fn input_play(
         mut commands,
         mut phase,
         mut eco,
-        mut wave,
         mut occ,
         mut sel,
         mut msg,
@@ -1092,25 +1554,24 @@ fn input_play(
         keys,
         q_window,
         q_cam,
-        enemies,
         mut towers_q,
-        projs,
         coins,
-        bolts,
-        mut clear,
-        mut amb,
         assets,
         road,
-        mut sunst,
         sfx,
         mut abil,
-        mut weather,
+        interactions,
+        mut selt,
+        mut uis,
+        mut stats,
     } = p;
     if keys.just_pressed(KeyCode::Digit1) { sel.0 = Some(0); }
     if keys.just_pressed(KeyCode::Digit2) { sel.0 = Some(1); }
     if keys.just_pressed(KeyCode::Digit3) { sel.0 = Some(2); }
     if keys.just_pressed(KeyCode::Digit4) { sel.0 = Some(3); }
     if keys.just_pressed(KeyCode::Digit5) { sel.0 = Some(4); }
+    if keys.just_pressed(KeyCode::Digit6) { sel.0 = Some(5); }
+    if keys.just_pressed(KeyCode::Digit7) { sel.0 = Some(6); }
     if keys.just_pressed(KeyCode::KeyM) && phase.0 == Phase::Play {
         if abil.magnet_cd <= 0.0 {
             let mut sum = 0.0f32;
@@ -1149,12 +1610,10 @@ fn input_play(
     for _ev in motions.read() {}
 
     if keys.just_pressed(KeyCode::Escape) && phase.0 == Phase::Play {
-        phase.0 = Phase::Menu;
-        msg.text = String::new();
-        msg.t = 0.0;
+        uis.confirm = !uis.confirm;
     }
 
-    if mouse.just_released(MouseButton::Right) && ctl.rmoved < 8.0 && phase.0 == Phase::Play {
+    if mouse.just_released(MouseButton::Right) && ctl.rmoved < 8.0 && phase.0 == Phase::Play && interactions.iter().all(|i| *i == Interaction::None) {
         if let Ok(window) = q_window.single() {
             if let Some(p) = cursor_ground(&q_cam, &window) {
                 sell_tower(&mut commands, &towers_q, &mut occ, &mut eco, &mut msg, p, &sfx);
@@ -1165,32 +1624,35 @@ fn input_play(
     if mouse.just_released(MouseButton::Left) {
         let was_click = ctl.ldown && ctl.lmoved < 8.0;
         ctl.ldown = false;
-        if !was_click {
+        if !was_click || !interactions.iter().all(|i| *i == Interaction::None) {
             return;
         }
         let Ok(window) = q_window.single() else { return };
         match phase.0 {
-            Phase::Menu | Phase::Lose => {
-                if assets.is_some() {
-                    let tower_ids: Vec<Entity> = towers_q.iter().map(|(e, _, _)| e).collect();
-                    start_game(
-                        &mut commands, &mut *eco, &mut *wave, &mut *phase, &mut *occ, &mut *msg,
-                        &enemies, &tower_ids, &projs, &coins, &bolts, &mut *clear, &mut *amb, &mut *sunst, &mut *weather,
-                    );
-                    play(&mut commands, &sfx, S_WIN);
-                }
-            }
+            Phase::Menu | Phase::Lose => {}
             Phase::Play => {
                 let Some(p) = cursor_ground(&q_cam, &window) else { return };
                 let Some(a) = assets.as_ref() else { return };
-                for (_te, mut ttr, mut tw) in towers_q.iter_mut() {
-                    if ttr.translation.distance(p) < 2.0 {
-                        if upgrade_tower(&mut ttr, &mut tw, &mut eco, &mut msg) { play(&mut commands, &sfx, S_COIN); }
+                for (e, c) in coins.iter() {
+                    if c.2.distance(p) < 1.6 {
+                        eco.money += c.1 as i32;
+                        commands.entity(e).try_despawn();
+                        play(&mut commands, &sfx, S_COIN);
                         return;
                     }
                 }
+                for (te, ttr, _tw) in towers_q.iter_mut() {
+                    if ttr.translation.distance(p) < 2.0 {
+                        selt.0 = Some(te);
+                        return;
+                    }
+                }
+                if selt.0.is_some() {
+                    selt.0 = None;
+                    return;
+                }
                 let Some(n) = sel.0 else {
-                    msg.text = "Выбери башню клавишами 1-5".to_string();
+                    msg.text = "Выбери башню кнопками внизу (1-7)".to_string();
                     msg.t = 2.0;
                     return;
                 };
@@ -1200,16 +1662,21 @@ fn input_play(
                     msg.t = 2.0;
                     return;
                 }
+                let on_road = matches!(spec.kind, TK::Mine | TK::Trap);
                 let cell = ((p.x / CELL).floor() as i32, (p.z / CELL).floor() as i32);
-                if occ.0.contains_key(&cell) || !can_build(&road, p) {
+                let ok = if on_road { road.dist_to(p) < 1.9 } else { can_build(&road, p) };
+                if (!on_road && occ.0.contains_key(&cell)) || !ok {
                     msg.text = "Здесь строить нельзя".to_string();
                     msg.t = 2.0;
                     return;
                 }
                 let pos = Vec3::new(cell.0 as f32 * CELL + CELL / 2.0, 0.0, cell.1 as f32 * CELL + CELL / 2.0);
                 let te = build_tower(&mut commands, a, n, pos, cell);
-                occ.0.insert(cell, te);
+                if !on_road {
+                    occ.0.insert(cell, te);
+                }
                 eco.money -= spec.cost;
+                stats.built += 1;
                 play(&mut commands, &sfx, S_COIN);
                 msg.text = format!("Поставлено: {}", spec.name);
                 msg.t = 1.5;
@@ -1390,7 +1857,7 @@ fn wave_sys(
                 Mesh3d(a.cube.clone()),
                 MeshMaterial3d(mat_h),
                 Transform::from_translation(pos),
-                Enemy { hp, max: hp, speed, dist: 0.0, prog: 0.0, air, start, plen, reward, boss, bs },
+                Enemy { hp, max: hp, speed, dist: 0.0, prog: 0.0, air, start, plen, reward, boss, bs, hold: 0.0 },
             ));
         }
     } else if enemies.iter().count() == 0 {
@@ -1413,21 +1880,32 @@ fn move_enemies(
     abil: Res<Abil>,
     weather: Res<Weather>,
     sfx: Res<Sfx>,
-    mut pset: ParamSet<(Query<(&Transform, &Tower)>, Query<(Entity, &mut Transform, &mut Enemy)>)>,
+    assets: Option<Res<GameAssets>>,
+    mut pset: ParamSet<(Query<(Entity, &Transform, &Tower)>, Query<(Entity, &mut Transform, &mut Enemy)>)>,
 ) {
     if phase.0 != Phase::Play {
         return;
     }
     let dt = time.delta_secs();
     let t = time.elapsed_secs();
-    let drums: Vec<(Vec3, f32)> = pset
-        .p0()
-        .iter()
-        .filter(|(_, tw)| TOWERS[tw.kind].kind == TK::Drum)
-        .map(|(tr, tw)| (tr.translation, TOWERS[tw.kind].range + 0.8 * (tw.lvl - 1) as f32))
-        .collect();
+    let mut drums: Vec<(Vec3, f32)> = Vec::new();
+    let mut mines: Vec<(Entity, Vec3)> = Vec::new();
+    let mut traps: Vec<(Entity, Vec3)> = Vec::new();
+    for (e, tr, tw) in pset.p0().iter() {
+        match TOWERS[tw.kind].kind {
+            TK::Drum => drums.push((tr.translation, TOWERS[tw.kind].range + 0.8 * (tw.lvl - 1) as f32)),
+            TK::Mine => mines.push((e, tr.translation)),
+            TK::Trap => traps.push((e, tr.translation)),
+            _ => {}
+        }
+    }
+    let mut blasts: Vec<Vec3> = Vec::new();
     for (e, mut tr, mut en) in pset.p1().iter_mut() {
         let mut sp = en.speed;
+        if en.hold > 0.0 {
+            en.hold -= dt;
+            sp = 0.0;
+        }
         if abil.freeze_t > 0.0 {
             sp = 0.0;
         }
@@ -1457,6 +1935,22 @@ fn move_enemies(
             tr.translation = Vec3::new(p.x, en.bs.y * 0.5 + 0.08 + bob, p.z);
             tr.rotation = Quat::from_rotation_y(-yaw);
         }
+        if !en.air {
+            for (me2, mp) in &mines {
+                if Vec2::new(tr.translation.x - mp.x, tr.translation.z - mp.z).length() < 1.2 {
+                    blasts.push(*mp);
+                    commands.entity(*me2).try_despawn();
+                    play(&mut commands, &sfx, S_BOOM);
+                }
+            }
+            for (te2, tp2) in &traps {
+                if Vec2::new(tr.translation.x - tp2.x, tr.translation.z - tp2.z).length() < 1.1 {
+                    en.hold = 3.0;
+                    commands.entity(*te2).try_despawn();
+                    play(&mut commands, &sfx, S_ZAP);
+                }
+            }
+        }
         let frac = (en.hp / en.max).clamp(0.0, 1.0);
         tr.scale = en.bs * (0.55 + 0.45 * frac);
         if died {
@@ -1465,6 +1959,25 @@ fn move_enemies(
             if eco.lives <= 0 {
                 phase.0 = Phase::Lose;
                 play(&mut commands, &sfx, S_LOSE);
+            }
+        }
+    }
+    if !blasts.is_empty() {
+        if let Some(a) = assets.as_ref() {
+            for bp in &blasts {
+                commands.spawn((
+                    Mesh3d(a.sphere.clone()),
+                    MeshMaterial3d(a.mats.red.clone()),
+                    Transform::from_translation(*bp + Vec3::new(0.0, 0.5, 0.0)).with_scale(Vec3::splat(1.6)),
+                    BoltFx(0.3),
+                ));
+            }
+        }
+        for (_e3, tr3, mut en3) in pset.p1().iter_mut() {
+            for bp in &blasts {
+                if Vec2::new(tr3.translation.x - bp.x, tr3.translation.z - bp.z).length() < 1.8 {
+                    en3.hp -= 100.0;
+                }
             }
         }
     }
@@ -1483,7 +1996,7 @@ fn towers_fire(
     let dt = time.delta_secs();
     for (_te, ttr, mut tw) in &mut towers_q {
         let spec = &TOWERS[tw.kind];
-        if spec.kind == TK::Drum {
+        if matches!(spec.kind, TK::Drum | TK::Mine | TK::Trap) {
             continue;
         }
         tw.cd -= dt;
@@ -1626,6 +2139,7 @@ fn proj_sys(
 fn reap(
     mut commands: Commands,
     mut eco: ResMut<Eco>,
+    mut stats: ResMut<StatsRes>,
     sfx: Res<Sfx>,
     q: Query<(Entity, &Transform, &Enemy)>,
     assets: Option<Res<GameAssets>>,
@@ -1634,11 +2148,13 @@ fn reap(
     for (e, tr, en) in &q {
         if en.hp <= 0.0 {
             eco.money += en.reward;
+            stats.kills += 1;
+            stats.earned += en.reward;
             commands.spawn((
                 Mesh3d(a.cyl.clone()),
                 MeshMaterial3d(a.mats.gold.clone()),
                 Transform::from_translation(tr.translation + Vec3::new(0.0, 0.4, 0.0)).with_scale(Vec3::new(0.5, 0.12, 0.5)),
-                CoinFx(1.0, en.reward as f32),
+                CoinFx(1.0, en.reward as f32, tr.translation + Vec3::new(0.0, 0.4, 0.0)),
             ));
             play(&mut commands, &sfx, S_COIN);
             commands.entity(e).try_despawn();
@@ -1690,65 +2206,9 @@ fn ghost_sys(
         return;
     };
     let cell = ((p.x / CELL).floor() as i32, (p.z / CELL).floor() as i32);
-    let ok = can_build(&road, p) && !occ.0.contains_key(&cell);
+    let on_road = sel.0.map(|n| matches!(TOWERS[n].kind, TK::Mine | TK::Trap)).unwrap_or(false);
+    let ok = if on_road { road.dist_to(p) < 1.9 } else { can_build(&road, p) && !occ.0.contains_key(&cell) };
     tr.translation = Vec3::new(cell.0 as f32 * CELL + CELL / 2.0, 0.06, cell.1 as f32 * CELL + CELL / 2.0);
     gm.0 = if ok { a.mats.ghost_ok.clone() } else { a.mats.ghost_bad.clone() };
     vis.set_if_neq(Visibility::Visible);
-}
-
-fn hud_sys(
-    eco: Res<Eco>,
-    sel: Res<Sel>,
-    wave: Res<Wave>,
-    phase: Res<PhaseRes>,
-    weather: Res<Weather>,
-    abil: Res<Abil>,
-    mut msg: ResMut<Msg>,
-    time: Res<Time>,
-    mut stats: Query<&mut Text, (With<HudStats>, Without<HudBuild>, Without<HudMsg>, Without<HudHelp>, Without<HudAbil>)>,
-    mut build: Query<&mut Text, (With<HudBuild>, Without<HudStats>, Without<HudMsg>, Without<HudHelp>, Without<HudAbil>)>,
-    mut center: Query<&mut Text, (With<HudMsg>, Without<HudStats>, Without<HudBuild>, Without<HudHelp>, Without<HudAbil>)>,
-    mut help: Query<&mut Text, (With<HudHelp>, Without<HudStats>, Without<HudBuild>, Without<HudMsg>, Without<HudAbil>)>,
-    mut abq: Query<&mut Text, (With<HudAbil>, Without<HudStats>, Without<HudBuild>, Without<HudMsg>, Without<HudHelp>)>,
-) {
-    if let Ok(mut t) = stats.single_mut() {
-        t.0 = format!("Монеты: {}   Жизни: {}   День: {}   Погода: {}", eco.money, eco.lives, eco.round.max(1), WNAMES[weather.kind]);
-    }
-    if let Ok(mut t) = build.single_mut() {
-        let cur = sel.0.map(|n| TOWERS[n].name).unwrap_or("нет");
-        let mut s = String::from("Башни (1-5): ");
-        for (i, spec) in TOWERS.iter().enumerate() {
-            if i > 0 {
-                s.push_str(" · ");
-            }
-            s.push_str(&format!("{} {}", i + 1, spec.name));
-        }
-        t.0 = format!("{}  |  Выбрано: {}", s, cur);
-    }
-    if let Ok(mut t) = abq.single_mut() {
-        let mag = if abil.magnet_cd > 0.0 { format!("{:.0}с", abil.magnet_cd) } else { "готов".to_string() };
-        let fr = if abil.freeze_t > 0.0 { "ЗАМОРОЗКА!".to_string() } else if abil.freeze_cd > 0.0 { format!("{:.0}с", abil.freeze_cd) } else { "готов".to_string() };
-        t.0 = format!("M — магнит: {}   F — заморозка: {}", mag, fr);
-    }
-    if msg.t > 0.0 {
-        msg.t -= time.delta_secs();
-    }
-    if let Ok(mut t) = center.single_mut() {
-        t.0 = match phase.0 {
-            Phase::Menu => "БАШЕНКИ 3D\n\nЗащити деревню от монстров!\nКликни, чтобы играть".to_string(),
-            Phase::Lose => "Деревня разрушена...\nКликни, чтобы начать заново".to_string(),
-            Phase::Play => {
-                if msg.t > 0.0 {
-                    msg.text.clone()
-                } else if wave.breaking {
-                    format!("День {} через {} с", eco.round + 1, (wave.break_t.ceil() as i32).max(1))
-                } else {
-                    String::new()
-                }
-            }
-        };
-    }
-    if let Ok(mut t) = help.single_mut() {
-        t.0 = "ЛКМ — поставить/улучшить башню · ПКМ — снести · зажми ЛКМ/ПКМ и води мышкой — камера · колесо — зум · 1-5 — башни · M — магнит · F — заморозка · Esc — меню".to_string();
-    }
 }
