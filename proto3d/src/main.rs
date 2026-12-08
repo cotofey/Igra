@@ -205,6 +205,13 @@ struct CoinFx(pub f32);
 #[derive(Component)]
 struct BoltFx(pub f32);
 
+#[derive(Resource)]
+struct SunState {
+    pos: Vec3,
+    ill: f32,
+    color: Color,
+}
+
 #[derive(Component)]
 struct Sun;
 
@@ -235,6 +242,7 @@ fn main() {
             brightness: 900.0,
             ..default()
         })
+        .insert_resource(SunState { pos: Vec3::new(18.0, 30.0, 10.0), ill: 18000.0, color: Color::srgb(1.0, 0.98, 0.92) })
         .insert_resource(PhaseRes(Phase::Menu))
         .insert_resource(Eco { money: 0, lives: 0, round: 0 })
         .insert_resource(Wave { to_spawn: 0, spawned: 0, timer: 0.0, break_t: 0.0, breaking: true })
@@ -268,6 +276,7 @@ fn main() {
                 fx_sys,
                 ghost_sys,
                 hud_sys,
+                sun_apply,
             )
                 .chain(),
         )
@@ -568,12 +577,7 @@ fn setup(
     );
 }
 
-fn set_day(
-    r: i32,
-    sun: &mut Query<(&mut DirectionalLight, &mut Transform), With<Sun>>,
-    clear: &mut ClearColor,
-    amb: &mut AmbientLight,
-) {
+fn set_day(r: i32, clear: &mut ClearColor, amb: &mut AmbientLight, sunst: &mut SunState) {
     let (pos, ill, scol, ccol, abr, acol) = match (r - 1).rem_euclid(4) {
         0 => (
             Vec3::new(18.0, 30.0, 10.0),
@@ -608,14 +612,21 @@ fn set_day(
             Color::srgb(0.9, 0.85, 0.9),
         ),
     };
-    if let Ok((mut light, mut tr)) = sun.single_mut() {
-        light.illuminance = ill;
-        light.color = scol;
-        *tr = Transform::from_xyz(pos.x, pos.y, pos.z).looking_at(Vec3::ZERO, Vec3::Y);
-    }
+    sunst.pos = pos;
+    sunst.ill = ill;
+    sunst.color = scol;
     clear.0 = ccol;
     amb.brightness = abr;
     amb.color = acol;
+}
+
+fn sun_apply(sunst: Res<SunState>, mut q: Query<(&mut DirectionalLight, &mut Transform), With<Sun>>) {
+    if let Ok((mut light, mut tr)) = q.single_mut() {
+        light.illuminance = sunst.ill;
+        light.color = sunst.color;
+        tr.translation = sunst.pos;
+        tr.look_at(Vec3::ZERO, Vec3::Y);
+    }
 }
 
 fn start_game(
@@ -626,19 +637,19 @@ fn start_game(
     occ: &mut Occupied,
     msg: &mut Msg,
     enemies: &Query<Entity, With<Enemy>>,
-    towers: &Query<Entity, With<Tower>>,
+    towers: &[Entity],
     projs: &Query<Entity, With<Proj>>,
     coins: &Query<Entity, With<CoinFx>>,
     bolts: &Query<Entity, With<BoltFx>>,
-    sun: &mut Query<(&mut DirectionalLight, &mut Transform), With<Sun>>,
     clear: &mut ClearColor,
     amb: &mut AmbientLight,
+    sunst: &mut SunState,
 ) {
     for e in enemies.iter() {
         commands.entity(e).try_despawn();
     }
     for e in towers.iter() {
-        commands.entity(e).try_despawn();
+        commands.entity(*e).try_despawn();
     }
     for e in projs.iter() {
         commands.entity(e).try_despawn();
@@ -655,7 +666,7 @@ fn start_game(
     phase.0 = Phase::Play;
     msg.text = "Защити деревню!".to_string();
     msg.t = 3.0;
-    set_day(1, sun, clear, amb);
+    set_day(1, clear, amb, sunst);
 }
 
 fn cursor_ground(q_cam: &Query<(&Camera, &GlobalTransform), With<Camera3d>>, window: &Window) -> Option<Vec3> {
@@ -767,14 +778,13 @@ struct PlayIn<'w, 's> {
     q_window: Query<'w, 's, &'static Window>,
     q_cam: Query<'w, 's, (&'static Camera, &'static GlobalTransform), With<Camera3d>>,
     enemies: Query<'w, 's, Entity, With<Enemy>>,
-    towers_ent: Query<'w, 's, Entity, With<Tower>>,
     towers_q: Query<'w, 's, (Entity, &'static mut Transform, &'static mut Tower)>,
     projs: Query<'w, 's, Entity, With<Proj>>,
     coins: Query<'w, 's, Entity, With<CoinFx>>,
     bolts: Query<'w, 's, Entity, With<BoltFx>>,
-    sun: Query<'w, 's, (&'static mut DirectionalLight, &'static mut Transform), With<Sun>>,
     clear: ResMut<'w, ClearColor>,
     amb: ResMut<'w, AmbientLight>,
+    sunst: ResMut<'w, SunState>,
     assets: Option<Res<'w, GameAssets>>,
     road: Res<'w, Road>,
 }
@@ -797,16 +807,15 @@ fn input_play(
         q_window,
         q_cam,
         enemies,
-        towers_ent,
         mut towers_q,
         projs,
         coins,
         bolts,
-        mut sun,
         mut clear,
         mut amb,
         assets,
         road,
+        mut sunst,
     } = p;
     if keys.just_pressed(KeyCode::Digit1) { sel.0 = Some(0); }
     if keys.just_pressed(KeyCode::Digit2) { sel.0 = Some(1); }
@@ -847,9 +856,10 @@ fn input_play(
         match phase.0 {
             Phase::Menu | Phase::Lose => {
                 if assets.is_some() {
+                    let tower_ids: Vec<Entity> = towers_q.iter().map(|(e, _, _)| e).collect();
                     start_game(
                         &mut commands, &mut *eco, &mut *wave, &mut *phase, &mut *occ, &mut *msg,
-                        &enemies, &towers_ent, &projs, &coins, &bolts, &mut sun, &mut *clear, &mut *amb,
+                        &enemies, &tower_ids, &projs, &coins, &bolts, &mut *clear, &mut *amb, &mut *sunst,
                     );
                 }
             }
@@ -988,9 +998,9 @@ fn wave_sys(
     mut commands: Commands,
     assets: Option<Res<GameAssets>>,
     road: Res<Road>,
-    mut sun: Query<(&mut DirectionalLight, &mut Transform), With<Sun>>,
     mut clear: ResMut<ClearColor>,
     mut amb: ResMut<AmbientLight>,
+    mut sunst: ResMut<SunState>,
 ) {
     let Some(a) = assets.as_ref() else { return };
     if phase.0 != Phase::Play {
@@ -1004,7 +1014,7 @@ fn wave_sys(
             wave.timer = 1.0;
             wave.spawned = 0;
             eco.round += 1;
-            set_day(eco.round, &mut sun, &mut clear, &mut amb);
+            set_day(eco.round, &mut clear, &mut amb, &mut sunst);
             if eco.round % 5 == 0 {
                 wave.to_spawn = 1;
                 msg.text = "ГОЛЕМ ИДЁТ!".to_string();
@@ -1066,20 +1076,20 @@ fn move_enemies(
     mut eco: ResMut<Eco>,
     mut phase: ResMut<PhaseRes>,
     road: Res<Road>,
-    towers_q: Query<(&Transform, &Tower)>,
-    mut q: Query<(Entity, &mut Transform, &mut Enemy)>,
+    mut pset: ParamSet<(Query<(&Transform, &Tower)>, Query<(Entity, &mut Transform, &mut Enemy)>)>,
 ) {
     if phase.0 != Phase::Play {
         return;
     }
     let dt = time.delta_secs();
     let t = time.elapsed_secs();
-    let drums: Vec<(Vec3, f32)> = towers_q
+    let drums: Vec<(Vec3, f32)> = pset
+        .p0()
         .iter()
         .filter(|(_, tw)| TOWERS[tw.kind].kind == TK::Drum)
         .map(|(tr, tw)| (tr.translation, TOWERS[tw.kind].range + 0.8 * (tw.lvl - 1) as f32))
         .collect();
-    for (e, mut tr, mut en) in &mut q {
+    for (e, mut tr, mut en) in pset.p1().iter_mut() {
         let mut sp = en.speed;
         for (dp, dr) in &drums {
             if Vec2::new(tr.translation.x - dp.x, tr.translation.z - dp.z).length() < *dr {
@@ -1210,37 +1220,47 @@ fn towers_fire(
 fn proj_sys(
     time: Res<Time>,
     mut commands: Commands,
-    mut q: Query<(Entity, &mut Transform, &mut Proj)>,
-    mut enemies_q: Query<(Entity, &Transform, &mut Enemy)>,
+    mut pset: ParamSet<(Query<(Entity, &mut Transform, &mut Proj)>, Query<(Entity, &Transform, &mut Enemy)>)>,
 ) {
     let dt = time.delta_secs();
-    for (pe, mut tr, mut pr) in &mut q {
+    let epos: HashMap<Entity, Vec3> = pset.p1().iter().map(|(e, tr, _)| (e, tr.translation)).collect();
+    let mut direct: HashMap<Entity, f32> = HashMap::new();
+    let mut splash: Vec<(Vec3, f32, f32)> = Vec::new();
+    let mut dead: Vec<Entity> = Vec::new();
+    for (pe, mut tr, mut pr) in pset.p0().iter_mut() {
         if pr.arc {
             pr.t += dt / pr.dur;
             if pr.t >= 1.0 {
-                for (_, etr, mut en) in &mut enemies_q {
-                    if Vec2::new(etr.translation.x - pr.to.x, etr.translation.z - pr.to.z).length() < pr.splash {
-                        en.hp -= pr.dmg;
-                    }
-                }
-                commands.entity(pe).try_despawn();
+                splash.push((pr.to, pr.splash, pr.dmg));
+                dead.push(pe);
                 continue;
             }
             tr.translation = pr.from.lerp(pr.to, pr.t) + Vec3::new(0.0, (pr.t * std::f32::consts::PI).sin() * 4.0, 0.0);
         } else {
-            let Ok((_, etr, mut en)) = enemies_q.get_mut(pr.target) else {
-                commands.entity(pe).try_despawn();
-                continue;
-            };
-            let to = etr.translation;
-            let dir = to - tr.translation;
+            let Some(to) = epos.get(&pr.target) else { dead.push(pe); continue };
+            let dir = *to - tr.translation;
             let d = dir.length();
             if d < 0.8 {
-                en.hp -= pr.dmg;
-                commands.entity(pe).try_despawn();
+                let cur = direct.get(&pr.target).copied().unwrap_or(0.0);
+                direct.insert(pr.target, cur + pr.dmg);
+                dead.push(pe);
                 continue;
             }
             tr.translation += dir / d * pr.speed * dt;
+        }
+    }
+    for pe in dead {
+        commands.entity(pe).try_despawn();
+    }
+    for (ee, etr, mut en) in pset.p1().iter_mut() {
+        let mut dmg = direct.get(&ee).copied().unwrap_or(0.0);
+        for (to, rad, sd) in &splash {
+            if Vec2::new(etr.translation.x - to.x, etr.translation.z - to.z).length() < *rad {
+                dmg += sd;
+            }
+        }
+        if dmg > 0.0 {
+            en.hp -= dmg;
         }
     }
 }
