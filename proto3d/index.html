@@ -11,10 +11,23 @@
     color:#ffe060;font:600 18px sans-serif;background:#0e1420;z-index:2;transition:opacity .6s}
   #bar{width:min(320px,70vw);height:10px;border:2px solid #5d3a1a;border-radius:6px;overflow:hidden;margin-top:14px;background:#241a10}
   #fill{height:100%;width:5%;background:#ffd040;transition:width .2s}
+  #err{position:fixed;inset:auto 0 0 0;max-height:45%;overflow:auto;display:none;z-index:9;
+    background:rgba(120,10,10,.92);color:#fff;font:12px/1.5 monospace;padding:10px;white-space:pre-wrap}
 </style>
 </head>
 <body>
+<div id="err"></div>
 <div id="load"><div>БАШЕНКИ 3D · Rust + Bevy</div><div id="bar"><div id="fill"></div></div></div>
+<script>
+(function(){
+  const box=document.getElementById('err');
+  function show(m){box.style.display='block';box.textContent+=(box.textContent?'\n':'')+m;}
+  window.addEventListener('error',e=>show('ERROR: '+(e.message||e.error)+' @ '+(e.filename||'')+':'+(e.lineno||'')));
+  window.addEventListener('unhandledrejection',e=>show('REJECT: '+(e.reason&&(e.reason.stack||e.reason.message)||e.reason)));
+  const ce=console.error.bind(console);
+  console.error=function(){ce.apply(null,arguments);show([].map.call(arguments,a=>{try{return typeof a==='object'?JSON.stringify(a):String(a)}catch(x){return String(a)}}).join(' '));};
+})();
+</script>
 <script type="module">
 const fill=document.getElementById('fill');
 const resp=await fetch('./bashenki3d_bg.wasm');
