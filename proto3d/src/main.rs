@@ -3,11 +3,14 @@ use bevy::core_pipeline::core_3d::Camera3d;
 use bevy::input::mouse::{MouseMotion, MouseWheel};
 use bevy::ecs::system::SystemParam;
 use std::collections::HashMap;
+use bevy::audio::{AudioPlayer, AudioSource, PlaybackSettings};
 
 const SKY_DAY: Color = Color::srgb(0.49, 0.75, 0.93);
 const VILLAGE: Vec3 = Vec3::new(21.0, 0.0, 15.0);
 const CAM_TARGET: Vec3 = Vec3::new(0.0, 0.0, 3.0);
 const CELL: f32 = 2.4;
+
+const WNAMES: [&str; 6] = ["Ясно", "Зной", "Дождь", "Гроза", "Град", "Снег"];
 
 const TREES: [Vec3; 10] = [
     Vec3::new(-20.0, 0.0, 10.0), Vec3::new(-8.0, 0.0, 12.0), Vec3::new(2.0, 0.0, 14.0),
@@ -124,6 +127,38 @@ struct CamCtl {
 struct Sel(pub Option<usize>);
 
 #[derive(Resource)]
+struct Weather {
+    kind: usize,
+    flash: f32,
+    next: f32,
+}
+
+#[derive(Resource)]
+struct Abil {
+    freeze_t: f32,
+    freeze_cd: f32,
+    magnet_cd: f32,
+}
+
+#[derive(Resource)]
+struct Sfx {
+    h: [Handle<AudioSource>; 7],
+}
+
+const S_SHOOT: usize = 0;
+const S_ZAP: usize = 1;
+const S_BOOM: usize = 2;
+const S_COIN: usize = 3;
+const S_LOSE: usize = 4;
+const S_WIN: usize = 5;
+const S_THUNDER: usize = 6;
+
+#[derive(Component)]
+struct RainDrop {
+    phase: f32,
+}
+
+#[derive(Resource)]
 struct Msg {
     text: String,
     t: f32,
@@ -145,6 +180,10 @@ struct Mats {
     slime: Handle<StandardMaterial>,
     bat: Handle<StandardMaterial>,
     golem: Handle<StandardMaterial>,
+    beetle: Handle<StandardMaterial>,
+    spider: Handle<StandardMaterial>,
+    wasp: Handle<StandardMaterial>,
+    ogre: Handle<StandardMaterial>,
     gold: Handle<StandardMaterial>,
     red: Handle<StandardMaterial>,
     metal: Handle<StandardMaterial>,
@@ -200,7 +239,7 @@ struct Proj {
 }
 
 #[derive(Component)]
-struct CoinFx(pub f32);
+struct CoinFx(pub f32, pub f32);
 
 #[derive(Component)]
 struct BoltFx(pub f32);
@@ -210,6 +249,9 @@ struct SunState {
     pos: Vec3,
     ill: f32,
     color: Color,
+    base_clear: Color,
+    base_br: f32,
+    base_acol: Color,
 }
 
 #[derive(Component)]
@@ -233,6 +275,95 @@ struct HudMsg;
 #[derive(Component)]
 struct HudHelp;
 
+#[derive(Component)]
+struct HudAbil;
+
+const SR: f32 = 22050.0;
+
+fn tone(buf: &mut Vec<f32>, kind: u8, f0: f32, f1: f32, dur: f32, vol: f32) {
+    let n = (dur * SR) as usize;
+    let mut phase = 0.0f32;
+    for i in 0..n {
+        let t = i as f32 / n as f32;
+        let f = f0 * (f1 / f0).powf(t);
+        phase += std::f32::consts::TAU * f / SR;
+        let fr = (phase / std::f32::consts::TAU).fract();
+        let sv = match kind {
+            1 => if (phase / std::f32::consts::PI).fract() < 0.5 { 1.0 } else { -1.0 },
+            2 => fr * 2.0 - 1.0,
+            3 => (fr * 4.0 - 1.0).abs() * 2.0 - 1.0,
+            _ => phase.sin(),
+        };
+        buf.push(sv * vol * (-6.0 * t).exp());
+    }
+}
+
+fn silence(buf: &mut Vec<f32>, dur: f32) {
+    let n = (dur * SR) as usize;
+    buf.extend(std::iter::repeat(0.0).take(n));
+}
+
+fn wav_src(samples: &[f32]) -> AudioSource {
+    let n = samples.len();
+    let mut b = Vec::with_capacity(44 + n * 2);
+    b.extend_from_slice(b"RIFF");
+    b.extend_from_slice(&(36 + n as u32 * 2).to_le_bytes());
+    b.extend_from_slice(b"WAVEfmt ");
+    b.extend_from_slice(&16u32.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&(SR as u32).to_le_bytes());
+    b.extend_from_slice(&(SR as u32 * 2).to_le_bytes());
+    b.extend_from_slice(&2u16.to_le_bytes());
+    b.extend_from_slice(&16u16.to_le_bytes());
+    b.extend_from_slice(b"data");
+    b.extend_from_slice(&(n as u32 * 2).to_le_bytes());
+    for sv in samples {
+        let v = (sv.clamp(-1.0, 1.0) * 32767.0) as i16;
+        b.extend_from_slice(&v.to_le_bytes());
+    }
+    AudioSource { bytes: b.into() }
+}
+
+fn sfx_shoot() -> AudioSource { let mut v = Vec::new(); tone(&mut v, 0, 600.0, 200.0, 0.09, 0.3); wav_src(&v) }
+fn sfx_zap() -> AudioSource { let mut v = Vec::new(); tone(&mut v, 1, 1200.0, 300.0, 0.12, 0.25); wav_src(&v) }
+fn sfx_boom() -> AudioSource { let mut v = Vec::new(); tone(&mut v, 2, 150.0, 40.0, 0.2, 0.4); wav_src(&v) }
+fn sfx_coin() -> AudioSource {
+    let mut v = Vec::new();
+    tone(&mut v, 0, 900.0, 900.0, 0.06, 0.25);
+    tone(&mut v, 0, 1300.0, 1300.0, 0.07, 0.25);
+    wav_src(&v)
+}
+fn sfx_lose() -> AudioSource { let mut v = Vec::new(); tone(&mut v, 3, 300.0, 80.0, 0.5, 0.4); wav_src(&v) }
+fn sfx_win() -> AudioSource {
+    let mut v = Vec::new();
+    for (i, f) in [523.0, 659.0, 784.0, 1047.0].iter().enumerate() {
+        if i > 0 {
+            silence(&mut v, 0.06);
+        }
+        tone(&mut v, 0, *f, *f, 0.18, 0.3);
+    }
+    wav_src(&v)
+}
+fn sfx_thunder() -> AudioSource {
+    let n = (0.9 * SR) as usize;
+    let mut v: Vec<f32> = Vec::with_capacity(n);
+    let mut seed = 12345u32;
+    let mut avg = 0.0f32;
+    for i in 0..n {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let r = ((seed >> 9) as f32 / 8388608.0) - 1.0;
+        avg = avg * 0.92 + r * 0.08;
+        let t = i as f32 / n as f32;
+        v.push(avg * (1.0 - t) * (1.0 - t) * 2.5);
+    }
+    wav_src(&v)
+}
+
+fn play(commands: &mut Commands, s: &Sfx, i: usize) {
+    commands.spawn((AudioPlayer(s.h[i].clone()), PlaybackSettings::DESPAWN));
+}
+
 fn main() {
     App::new()
         .add_plugins(DefaultPlugins)
@@ -242,7 +373,9 @@ fn main() {
             brightness: 900.0,
             ..default()
         })
-        .insert_resource(SunState { pos: Vec3::new(18.0, 30.0, 10.0), ill: 18000.0, color: Color::srgb(1.0, 0.98, 0.92) })
+        .insert_resource(SunState { pos: Vec3::new(18.0, 30.0, 10.0), ill: 18000.0, color: Color::srgb(1.0, 0.98, 0.92), base_clear: SKY_DAY, base_br: 900.0, base_acol: Color::srgb(0.85, 0.9, 1.0) })
+        .insert_resource(Weather { kind: 0, flash: 0.0, next: 3.0 })
+        .insert_resource(Abil { freeze_t: 0.0, freeze_cd: 0.0, magnet_cd: 0.0 })
         .insert_resource(PhaseRes(Phase::Menu))
         .insert_resource(Eco { money: 0, lives: 0, round: 0 })
         .insert_resource(Wave { to_spawn: 0, spawned: 0, timer: 0.0, break_t: 0.0, breaking: true })
@@ -269,6 +402,8 @@ fn main() {
                 input_play,
                 camera_ctrl,
                 wave_sys,
+                weather_sys,
+                abil_sys,
                 move_enemies,
                 towers_fire,
                 proj_sys,
@@ -318,8 +453,13 @@ fn mk(
     justify: Option<JustifyText>,
     marker: impl Component,
 ) {
+    let mut pos = pos;
+    pos.border = UiRect::all(Val::Px(2.0));
     let mut e = commands.spawn((
         pos,
+        BackgroundColor(Color::srgba(0.4, 0.26, 0.12, 0.85)),
+        BorderColor(Color::srgb(0.22, 0.14, 0.06)),
+        BorderRadius::all(Val::Px(8.0)),
         Text::new(" "),
         TextFont { font: font.clone(), font_size: 19.0, ..default() },
         TextColor(color),
@@ -334,6 +474,7 @@ fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
+    mut audio: ResMut<Assets<AudioSource>>,
     asset_server: Res<AssetServer>,
 ) {
     let m = Mats {
@@ -351,6 +492,10 @@ fn setup(
         slime: mats.add(mat(Color::srgb(0.3, 0.75, 0.3))),
         bat: mats.add(mat(Color::srgb(0.25, 0.2, 0.35))),
         golem: mats.add(mat(Color::srgb(0.5, 0.5, 0.55))),
+        beetle: mats.add(mat(Color::srgb(0.48, 0.32, 0.13))),
+        spider: mats.add(mat(Color::srgb(0.35, 0.16, 0.48))),
+        wasp: mats.add(mat(Color::srgb(0.75, 0.6, 0.1))),
+        ogre: mats.add(mat(Color::srgb(0.56, 0.19, 0.19))),
         gold: mats.add(mat(Color::srgb(0.95, 0.78, 0.2))),
         red: mats.add(mat(Color::srgb(0.8, 0.15, 0.1))),
         metal: mats.add(mat(Color::srgb(0.45, 0.5, 0.55))),
@@ -384,10 +529,23 @@ fn setup(
             wood: m.wood.clone(), wood_d: m.wood_d.clone(), stone: m.stone.clone(),
             leaf: m.leaf.clone(), leaf_d: m.leaf_d.clone(), wall: m.wall.clone(),
             roof: m.roof.clone(), white: m.white.clone(), slime: m.slime.clone(),
-            bat: m.bat.clone(), golem: m.golem.clone(), gold: m.gold.clone(),
+            bat: m.bat.clone(), golem: m.golem.clone(), beetle: m.beetle.clone(),
+            spider: m.spider.clone(), wasp: m.wasp.clone(), ogre: m.ogre.clone(), gold: m.gold.clone(),
             red: m.red.clone(), metal: m.metal.clone(), bolt: m.bolt.clone(),
             ghost_ok: m.ghost_ok.clone(), ghost_bad: m.ghost_bad.clone(),
         },
+    });
+
+    commands.insert_resource(Sfx {
+        h: [
+            audio.add(sfx_shoot()),
+            audio.add(sfx_zap()),
+            audio.add(sfx_boom()),
+            audio.add(sfx_coin()),
+            audio.add(sfx_lose()),
+            audio.add(sfx_win()),
+            audio.add(sfx_thunder()),
+        ],
     });
 
     let ground_m = box_mesh(&mut meshes, 64.0, 0.4, 64.0);
@@ -483,6 +641,25 @@ fn setup(
         ));
     }
 
+    let rain_m = box_mesh(&mut meshes, 0.06, 0.55, 0.06);
+    let rain_mat = mats.add(StandardMaterial {
+        base_color: Color::srgba(0.75, 0.85, 1.0, 0.55),
+        alpha_mode: AlphaMode::Blend,
+        ..default()
+    });
+    for i in 0..130 {
+        let px = ((i * 137 % 61) as f32 / 61.0 - 0.5) * 60.0;
+        let pz = ((i * 191 % 53) as f32 / 53.0 - 0.5) * 50.0;
+        let py = (i * 29 % 160) as f32 / 10.0;
+        commands.spawn((
+            Mesh3d(rain_m.clone()),
+            MeshMaterial3d(rain_mat.clone()),
+            Transform::from_xyz(px, py, pz),
+            RainDrop { phase: i as f32 * 0.618 },
+            Visibility::Hidden,
+        ));
+    }
+
     let tower_scene: Handle<Scene> = asset_server.load("models/tower.glb#Scene0");
     commands.spawn((
         SceneRoot(tower_scene),
@@ -575,6 +752,105 @@ fn setup(
         Some(JustifyText::Center),
         HudHelp,
     );
+    mk(
+        &mut commands,
+        &font,
+        Node {
+            position_type: PositionType::Absolute,
+            bottom: Val::Px(40.0),
+            left: Val::Px(12.0),
+            padding: UiRect::all(Val::Px(5.0)),
+            ..default()
+        },
+        Color::srgb(1.0, 0.9, 0.7),
+        None,
+        HudAbil,
+    );
+}
+
+fn weather_sys(
+    time: Res<Time>,
+    mut weather: ResMut<Weather>,
+    sunst: Res<SunState>,
+    mut clear: ResMut<ClearColor>,
+    mut amb: ResMut<AmbientLight>,
+    sfx: Res<Sfx>,
+    assets: Option<Res<GameAssets>>,
+    mut commands: Commands,
+    mut drops: Query<(&mut Transform, &mut RainDrop, &mut Visibility)>,
+) {
+    let dt = time.delta_secs();
+    let t = time.elapsed_secs();
+    let base = sunst.base_clear.to_srgba();
+    let mut cc = base;
+    let mut brk = 1.0f32;
+    let falling = matches!(weather.kind, 2 | 3 | 4 | 5);
+    let (fall_speed, sway) = match weather.kind {
+        5 => (2.5, 0.9),
+        4 => (22.0, 0.0),
+        3 => (16.0, 0.2),
+        2 => (14.0, 0.3),
+        _ => (0.0, 0.0),
+    };
+    if weather.kind == 3 {
+        weather.next -= dt;
+        if weather.next <= 0.0 {
+            weather.next = 2.5 + (t * 7919.0).fract() * 4.0;
+            weather.flash = 0.14;
+            play(&mut commands, &sfx, S_THUNDER);
+            if let Some(a) = assets.as_ref() {
+                let lx = ((t * 131.0).fract() - 0.5) * 50.0;
+                let lz = ((t * 233.0).fract() - 0.5) * 40.0;
+                commands.spawn((
+                    Mesh3d(a.cube.clone()),
+                    MeshMaterial3d(a.mats.bolt.clone()),
+                    Transform::from_xyz(lx, 7.0, lz).with_scale(Vec3::new(0.18, 14.0, 0.18)),
+                    BoltFx(0.15),
+                ));
+            }
+        }
+    }
+    match weather.kind {
+        1 => { cc.red = base.red * 0.95 + 0.35; cc.green = base.green * 0.8 + 0.1; cc.blue = base.blue * 0.7; brk = 1.05; }
+        2 => { cc.red = base.red * 0.55; cc.green = base.green * 0.6; cc.blue = base.blue * 0.65; brk = 0.72; }
+        3 => { cc.red = base.red * 0.3; cc.green = base.green * 0.32; cc.blue = base.blue * 0.42; brk = 0.5; }
+        4 => { cc.red = base.red * 0.6; cc.green = base.green * 0.65; cc.blue = base.blue * 0.75; brk = 0.8; }
+        5 => { cc.red = base.red * 0.85 + 0.1; cc.green = base.green * 0.85 + 0.1; cc.blue = base.blue * 0.95 + 0.05; brk = 0.85; }
+        _ => {}
+    }
+    if weather.flash > 0.0 {
+        weather.flash -= dt;
+        brk = 4.0;
+        cc.red = cc.red * 0.3 + 0.7;
+        cc.green = cc.green * 0.3 + 0.7;
+        cc.blue = cc.blue * 0.3 + 0.7;
+    }
+    clear.0 = Color::srgba(cc.red, cc.green, cc.blue, 1.0);
+    amb.brightness = sunst.base_br * brk;
+    amb.color = sunst.base_acol;
+    for (mut tr, rd, mut vis) in drops.iter_mut() {
+        if falling {
+            vis.set_if_neq(Visibility::Visible);
+            tr.translation.y -= fall_speed * (0.85 + 0.3 * (rd.phase * 3.7).fract()) * dt;
+            if sway > 0.0 {
+                tr.translation.x += (t * 1.5 + rd.phase).sin() * sway * dt;
+            }
+            if tr.translation.y < 0.0 {
+                tr.translation.y = 14.0 + (rd.phase * 13.0).fract() * 6.0;
+                tr.translation.x = ((rd.phase * 57.0).fract() - 0.5) * 60.0;
+                tr.translation.z = ((rd.phase * 91.0).fract() - 0.5) * 50.0;
+            }
+        } else {
+            vis.set_if_neq(Visibility::Hidden);
+        }
+    }
+}
+
+fn abil_sys(time: Res<Time>, mut abil: ResMut<Abil>) {
+    let dt = time.delta_secs();
+    abil.freeze_t = (abil.freeze_t - dt).max(0.0);
+    abil.freeze_cd = (abil.freeze_cd - dt).max(0.0);
+    abil.magnet_cd = (abil.magnet_cd - dt).max(0.0);
 }
 
 fn set_day(r: i32, clear: &mut ClearColor, amb: &mut AmbientLight, sunst: &mut SunState) {
@@ -615,6 +891,9 @@ fn set_day(r: i32, clear: &mut ClearColor, amb: &mut AmbientLight, sunst: &mut S
     sunst.pos = pos;
     sunst.ill = ill;
     sunst.color = scol;
+    sunst.base_clear = ccol;
+    sunst.base_br = abr;
+    sunst.base_acol = acol;
     clear.0 = ccol;
     amb.brightness = abr;
     amb.color = acol;
@@ -639,11 +918,12 @@ fn start_game(
     enemies: &Query<Entity, With<Enemy>>,
     towers: &[Entity],
     projs: &Query<Entity, With<Proj>>,
-    coins: &Query<Entity, With<CoinFx>>,
+    coins: &Query<(Entity, &CoinFx)>,
     bolts: &Query<Entity, With<BoltFx>>,
     clear: &mut ClearColor,
     amb: &mut AmbientLight,
     sunst: &mut SunState,
+    weather: &mut Weather,
 ) {
     for e in enemies.iter() {
         commands.entity(e).try_despawn();
@@ -654,7 +934,7 @@ fn start_game(
     for e in projs.iter() {
         commands.entity(e).try_despawn();
     }
-    for e in coins.iter() {
+    for (e, _) in coins.iter() {
         commands.entity(e).try_despawn();
     }
     for e in bolts.iter() {
@@ -663,6 +943,9 @@ fn start_game(
     occ.0.clear();
     *eco = Eco { money: 140, lives: 10, round: 0 };
     *wave = Wave { to_spawn: 0, spawned: 0, timer: 0.0, break_t: 4.0, breaking: true };
+    weather.kind = 0;
+    weather.flash = 0.0;
+    weather.next = 3.0;
     phase.0 = Phase::Play;
     msg.text = "Защити деревню!".to_string();
     msg.t = 3.0;
@@ -780,8 +1063,11 @@ struct PlayIn<'w, 's> {
     enemies: Query<'w, 's, Entity, With<Enemy>>,
     towers_q: Query<'w, 's, (Entity, &'static mut Transform, &'static mut Tower)>,
     projs: Query<'w, 's, Entity, With<Proj>>,
-    coins: Query<'w, 's, Entity, With<CoinFx>>,
+    coins: Query<'w, 's, (Entity, &'static CoinFx)>,
     bolts: Query<'w, 's, Entity, With<BoltFx>>,
+    sfx: Res<'w, Sfx>,
+    abil: ResMut<'w, Abil>,
+    weather: ResMut<'w, Weather>,
     clear: ResMut<'w, ClearColor>,
     amb: ResMut<'w, AmbientLight>,
     sunst: ResMut<'w, SunState>,
@@ -816,12 +1102,42 @@ fn input_play(
         assets,
         road,
         mut sunst,
+        sfx,
+        mut abil,
+        mut weather,
     } = p;
     if keys.just_pressed(KeyCode::Digit1) { sel.0 = Some(0); }
     if keys.just_pressed(KeyCode::Digit2) { sel.0 = Some(1); }
     if keys.just_pressed(KeyCode::Digit3) { sel.0 = Some(2); }
     if keys.just_pressed(KeyCode::Digit4) { sel.0 = Some(3); }
     if keys.just_pressed(KeyCode::Digit5) { sel.0 = Some(4); }
+    if keys.just_pressed(KeyCode::KeyM) && phase.0 == Phase::Play {
+        if abil.magnet_cd <= 0.0 {
+            let mut sum = 0.0f32;
+            let mut n = 0;
+            for (e, c) in coins.iter() {
+                sum += c.1;
+                commands.entity(e).try_despawn();
+                n += 1;
+            }
+            if n > 0 {
+                eco.money += sum as i32;
+                abil.magnet_cd = 10.0;
+                msg.text = format!("Магнит: +{} монет!", sum as i32);
+                msg.t = 1.5;
+                play(&mut commands, &sfx, S_COIN);
+            }
+        }
+    }
+    if keys.just_pressed(KeyCode::KeyF) && phase.0 == Phase::Play {
+        if abil.freeze_cd <= 0.0 {
+            abil.freeze_t = 3.0;
+            abil.freeze_cd = 40.0;
+            msg.text = "Заморозка! Монстры стоят 3 сек.".to_string();
+            msg.t = 2.0;
+            play(&mut commands, &sfx, S_ZAP);
+        }
+    }
 
     if mouse.just_pressed(MouseButton::Left) {
         ctl.ldown = true;
@@ -841,7 +1157,7 @@ fn input_play(
     if mouse.just_released(MouseButton::Right) && ctl.rmoved < 8.0 && phase.0 == Phase::Play {
         if let Ok(window) = q_window.single() {
             if let Some(p) = cursor_ground(&q_cam, &window) {
-                sell_tower(&mut commands, &towers_q, &mut occ, &mut eco, &mut msg, p);
+                sell_tower(&mut commands, &towers_q, &mut occ, &mut eco, &mut msg, p, &sfx);
             }
         }
     }
@@ -859,8 +1175,9 @@ fn input_play(
                     let tower_ids: Vec<Entity> = towers_q.iter().map(|(e, _, _)| e).collect();
                     start_game(
                         &mut commands, &mut *eco, &mut *wave, &mut *phase, &mut *occ, &mut *msg,
-                        &enemies, &tower_ids, &projs, &coins, &bolts, &mut *clear, &mut *amb, &mut *sunst,
+                        &enemies, &tower_ids, &projs, &coins, &bolts, &mut *clear, &mut *amb, &mut *sunst, &mut *weather,
                     );
+                    play(&mut commands, &sfx, S_WIN);
                 }
             }
             Phase::Play => {
@@ -868,7 +1185,7 @@ fn input_play(
                 let Some(a) = assets.as_ref() else { return };
                 for (_te, mut ttr, mut tw) in towers_q.iter_mut() {
                     if ttr.translation.distance(p) < 2.0 {
-                        upgrade_tower(&mut ttr, &mut tw, &mut eco, &mut msg);
+                        if upgrade_tower(&mut ttr, &mut tw, &mut eco, &mut msg) { play(&mut commands, &sfx, S_COIN); }
                         return;
                     }
                 }
@@ -893,6 +1210,7 @@ fn input_play(
                 let te = build_tower(&mut commands, a, n, pos, cell);
                 occ.0.insert(cell, te);
                 eco.money -= spec.cost;
+                play(&mut commands, &sfx, S_COIN);
                 msg.text = format!("Поставлено: {}", spec.name);
                 msg.t = 1.5;
             }
@@ -900,17 +1218,17 @@ fn input_play(
     }
 }
 
-fn upgrade_tower(ttr: &mut Transform, tw: &mut Tower, eco: &mut Eco, msg: &mut Msg) {
+fn upgrade_tower(ttr: &mut Transform, tw: &mut Tower, eco: &mut Eco, msg: &mut Msg) -> bool {
     if tw.lvl >= 3 {
         msg.text = "Максимальный уровень".to_string();
         msg.t = 1.5;
-        return;
+        return false;
     }
     let cost = TOWERS[tw.kind].cost * 2 / 3;
     if eco.money < cost {
         msg.text = format!("Улучшение: нужно {} монет", cost);
         msg.t = 2.0;
-        return;
+        return false;
     }
     eco.money -= cost;
     tw.lvl += 1;
@@ -919,6 +1237,7 @@ fn upgrade_tower(ttr: &mut Transform, tw: &mut Tower, eco: &mut Eco, msg: &mut M
     ttr.scale = Vec3::splat(1.0 + 0.13 * (tw.lvl - 1) as f32);
     msg.text = format!("{} улучшена до ур. {}", TOWERS[tw.kind].name, tw.lvl);
     msg.t = 1.5;
+    true
 }
 
 fn sell_tower(
@@ -928,10 +1247,12 @@ fn sell_tower(
     eco: &mut Eco,
     msg: &mut Msg,
     p: Vec3,
+    sfx: &Sfx,
 ) {
     if let Some((te, _, tw)) = towers_q.iter().find(|(_, tr, _)| tr.translation.distance(p) < 2.0) {
         let back = tw.invested * 6 / 10;
         eco.money += back;
+        play(commands, sfx, S_COIN);
         msg.text = format!("{} снесена: +{} монет", TOWERS[tw.kind].name, back);
         msg.t = 1.5;
         occ.0.remove(&tw.cell);
@@ -1001,6 +1322,8 @@ fn wave_sys(
     mut clear: ResMut<ClearColor>,
     mut amb: ResMut<AmbientLight>,
     mut sunst: ResMut<SunState>,
+    mut weather: ResMut<Weather>,
+    sfx: Res<Sfx>,
 ) {
     let Some(a) = assets.as_ref() else { return };
     if phase.0 != Phase::Play {
@@ -1015,15 +1338,19 @@ fn wave_sys(
             wave.spawned = 0;
             eco.round += 1;
             set_day(eco.round, &mut clear, &mut amb, &mut sunst);
+            weather.kind = (eco.round as usize * 2 + 1) % 6;
+            weather.flash = 0.0;
+            weather.next = 3.0;
             if eco.round % 5 == 0 {
                 wave.to_spawn = 1;
                 msg.text = "ГОЛЕМ ИДЁТ!".to_string();
                 msg.t = 2.5;
             } else {
                 wave.to_spawn = 4 + eco.round * 2;
-                msg.text = format!("День {}", eco.round);
+                msg.text = format!("День {} — {}", eco.round, WNAMES[weather.kind]);
                 msg.t = 2.0;
             }
+            play(&mut commands, &sfx, S_SHOOT);
         }
         return;
     }
@@ -1036,13 +1363,19 @@ fn wave_sys(
             wave.spawned += 1;
             let r = eco.round;
             let boss = r % 5 == 0;
-            let air = !boss && r >= 3 && idx % 4 == 3;
-            let (hp, speed, reward, bs, mat_h) = if boss {
-                (320.0 + r as f32 * 70.0, 1.15, 80, Vec3::new(2.6, 3.2, 2.0), a.mats.golem.clone())
-            } else if air {
-                (15.0 + r as f32 * 4.5, 2.7, 9, Vec3::new(1.1, 0.4, 1.0), a.mats.bat.clone())
+            let base_hp = 24.0 + r as f32 * 7.0 + (r * r) as f32 * 0.5;
+            let (hp, speed, reward, bs, mat_h, air) = if boss {
+                (320.0 + r as f32 * 70.0, 1.15, 80, Vec3::new(2.6, 3.2, 2.0), a.mats.golem.clone(), false)
+            } else if r >= 7 && idx % 9 == 0 {
+                (base_hp * 3.2, 1.5, (7 + r / 2) * 3, Vec3::new(1.9, 1.6, 1.9), a.mats.ogre.clone(), false)
             } else {
-                (24.0 + r as f32 * 7.0 + (r * r) as f32 * 0.5, 2.4 + (r.min(30) as f32 * 0.03), 7 + r / 2, Vec3::new(1.0, 0.7, 1.1), a.mats.slime.clone())
+                match idx % 5 {
+                    1 => (base_hp * 1.5, 1.9, 9 + r / 2, Vec3::new(1.35, 0.55, 1.55), a.mats.beetle.clone(), false),
+                    2 => (base_hp * 1.1, 3.0, 8 + r / 2, Vec3::new(0.95, 0.5, 1.35), a.mats.spider.clone(), false),
+                    3 if r >= 3 => (base_hp * 0.8, 3.1, 9, Vec3::new(0.75, 0.32, 0.85), a.mats.wasp.clone(), true),
+                    4 if r >= 3 => (base_hp * 0.6, 2.7, 9, Vec3::new(1.1, 0.4, 1.0), a.mats.bat.clone(), true),
+                    _ => (base_hp, 2.4 + (r.min(30) as f32 * 0.03), 7 + r / 2, Vec3::new(1.0, 0.7, 1.1), a.mats.slime.clone(), false),
+                }
             };
             let (start, plen, pos) = if air {
                 let starts = [Vec3::new(-28.0, 3.0, -18.0), Vec3::new(-28.0, 3.0, 0.0), Vec3::new(-28.0, 3.0, 16.0), Vec3::new(6.0, 3.0, -24.0)];
@@ -1067,6 +1400,7 @@ fn wave_sys(
         eco.money += bonus;
         msg.text = format!("День {} пройден! +{} монет", eco.round, bonus);
         msg.t = 2.5;
+        play(&mut commands, &sfx, S_WIN);
     }
 }
 
@@ -1076,6 +1410,9 @@ fn move_enemies(
     mut eco: ResMut<Eco>,
     mut phase: ResMut<PhaseRes>,
     road: Res<Road>,
+    abil: Res<Abil>,
+    weather: Res<Weather>,
+    sfx: Res<Sfx>,
     mut pset: ParamSet<(Query<(&Transform, &Tower)>, Query<(Entity, &mut Transform, &mut Enemy)>)>,
 ) {
     if phase.0 != Phase::Play {
@@ -1091,6 +1428,12 @@ fn move_enemies(
         .collect();
     for (e, mut tr, mut en) in pset.p1().iter_mut() {
         let mut sp = en.speed;
+        if abil.freeze_t > 0.0 {
+            sp = 0.0;
+        }
+        if weather.kind == 5 {
+            sp *= 0.85;
+        }
         for (dp, dr) in &drums {
             if Vec2::new(tr.translation.x - dp.x, tr.translation.z - dp.z).length() < *dr {
                 sp *= 0.55;
@@ -1121,6 +1464,7 @@ fn move_enemies(
             commands.entity(e).try_despawn();
             if eco.lives <= 0 {
                 phase.0 = Phase::Lose;
+                play(&mut commands, &sfx, S_LOSE);
             }
         }
     }
@@ -1129,6 +1473,8 @@ fn move_enemies(
 fn towers_fire(
     time: Res<Time>,
     mut commands: Commands,
+    weather: Res<Weather>,
+    sfx: Res<Sfx>,
     mut towers_q: Query<(Entity, &Transform, &mut Tower)>,
     mut enemies_q: Query<(Entity, &Transform, &mut Enemy)>,
     assets: Option<Res<GameAssets>>,
@@ -1144,8 +1490,16 @@ fn towers_fire(
         if tw.cd > 0.0 {
             continue;
         }
-        let range = spec.range + 0.8 * (tw.lvl - 1) as f32;
-        let dmg = spec.dmg * (1.0 + 0.5 * (tw.lvl - 1) as f32);
+        let mut range = spec.range + 0.8 * (tw.lvl - 1) as f32;
+        let mut dmg = spec.dmg * (1.0 + 0.5 * (tw.lvl - 1) as f32);
+        match weather.kind {
+            0 if spec.kind == TK::Arrow => tw.cd = spec.rate * 0.8,
+            1 if spec.kind == TK::Arc => dmg *= 1.3,
+            2 if spec.kind == TK::Tesla => range *= 1.25,
+            3 if spec.kind == TK::Tesla => dmg *= 1.5,
+            4 if spec.kind == TK::AA => tw.cd = spec.rate * 0.7,
+            _ => {}
+        }
         let tp = ttr.translation;
         match spec.kind {
             TK::Tesla => {
@@ -1160,6 +1514,7 @@ fn towers_fire(
                 targets.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
                 targets.truncate(10);
                 tw.cd = spec.rate;
+                play(&mut commands, &sfx, S_ZAP);
                 for (ee, _) in targets {
                     if let Ok((_, etr, mut en)) = enemies_q.get_mut(ee) {
                         en.hp -= dmg;
@@ -1194,6 +1549,7 @@ fn towers_fire(
                 }
                 let Some((ee, _)) = best else { continue };
                 tw.cd = spec.rate;
+                play(&mut commands, &sfx, S_SHOOT);
                 let from = tp + Vec3::new(0.0, 2.0, 0.0);
                 if spec.kind == TK::Arc {
                     let to = enemies_q.get(ee).map(|(_, tr, _)| tr.translation).unwrap_or(from);
@@ -1220,6 +1576,7 @@ fn towers_fire(
 fn proj_sys(
     time: Res<Time>,
     mut commands: Commands,
+    sfx: Res<Sfx>,
     mut pset: ParamSet<(Query<(Entity, &mut Transform, &mut Proj)>, Query<(Entity, &Transform, &mut Enemy)>)>,
 ) {
     let dt = time.delta_secs();
@@ -1233,6 +1590,7 @@ fn proj_sys(
             if pr.t >= 1.0 {
                 splash.push((pr.to, pr.splash, pr.dmg));
                 dead.push(pe);
+                play(&mut commands, &sfx, S_BOOM);
                 continue;
             }
             tr.translation = pr.from.lerp(pr.to, pr.t) + Vec3::new(0.0, (pr.t * std::f32::consts::PI).sin() * 4.0, 0.0);
@@ -1268,6 +1626,7 @@ fn proj_sys(
 fn reap(
     mut commands: Commands,
     mut eco: ResMut<Eco>,
+    sfx: Res<Sfx>,
     q: Query<(Entity, &Transform, &Enemy)>,
     assets: Option<Res<GameAssets>>,
 ) {
@@ -1279,8 +1638,9 @@ fn reap(
                 Mesh3d(a.cyl.clone()),
                 MeshMaterial3d(a.mats.gold.clone()),
                 Transform::from_translation(tr.translation + Vec3::new(0.0, 0.4, 0.0)).with_scale(Vec3::new(0.5, 0.12, 0.5)),
-                CoinFx(1.0),
+                CoinFx(1.0, en.reward as f32),
             ));
+            play(&mut commands, &sfx, S_COIN);
             commands.entity(e).try_despawn();
         }
     }
@@ -1341,15 +1701,18 @@ fn hud_sys(
     sel: Res<Sel>,
     wave: Res<Wave>,
     phase: Res<PhaseRes>,
+    weather: Res<Weather>,
+    abil: Res<Abil>,
     mut msg: ResMut<Msg>,
     time: Res<Time>,
-    mut stats: Query<&mut Text, (With<HudStats>, Without<HudBuild>, Without<HudMsg>, Without<HudHelp>)>,
-    mut build: Query<&mut Text, (With<HudBuild>, Without<HudStats>, Without<HudMsg>, Without<HudHelp>)>,
-    mut center: Query<&mut Text, (With<HudMsg>, Without<HudStats>, Without<HudBuild>, Without<HudHelp>)>,
-    mut help: Query<&mut Text, (With<HudHelp>, Without<HudStats>, Without<HudBuild>, Without<HudMsg>)>,
+    mut stats: Query<&mut Text, (With<HudStats>, Without<HudBuild>, Without<HudMsg>, Without<HudHelp>, Without<HudAbil>)>,
+    mut build: Query<&mut Text, (With<HudBuild>, Without<HudStats>, Without<HudMsg>, Without<HudHelp>, Without<HudAbil>)>,
+    mut center: Query<&mut Text, (With<HudMsg>, Without<HudStats>, Without<HudBuild>, Without<HudHelp>, Without<HudAbil>)>,
+    mut help: Query<&mut Text, (With<HudHelp>, Without<HudStats>, Without<HudBuild>, Without<HudMsg>, Without<HudAbil>)>,
+    mut abq: Query<&mut Text, (With<HudAbil>, Without<HudStats>, Without<HudBuild>, Without<HudMsg>, Without<HudHelp>)>,
 ) {
     if let Ok(mut t) = stats.single_mut() {
-        t.0 = format!("Монеты: {}   Жизни: {}   День: {}", eco.money, eco.lives, eco.round.max(1));
+        t.0 = format!("Монеты: {}   Жизни: {}   День: {}   Погода: {}", eco.money, eco.lives, eco.round.max(1), WNAMES[weather.kind]);
     }
     if let Ok(mut t) = build.single_mut() {
         let cur = sel.0.map(|n| TOWERS[n].name).unwrap_or("нет");
@@ -1361,6 +1724,11 @@ fn hud_sys(
             s.push_str(&format!("{} {}", i + 1, spec.name));
         }
         t.0 = format!("{}  |  Выбрано: {}", s, cur);
+    }
+    if let Ok(mut t) = abq.single_mut() {
+        let mag = if abil.magnet_cd > 0.0 { format!("{:.0}с", abil.magnet_cd) } else { "готов".to_string() };
+        let fr = if abil.freeze_t > 0.0 { "ЗАМОРОЗКА!".to_string() } else if abil.freeze_cd > 0.0 { format!("{:.0}с", abil.freeze_cd) } else { "готов".to_string() };
+        t.0 = format!("M — магнит: {}   F — заморозка: {}", mag, fr);
     }
     if msg.t > 0.0 {
         msg.t -= time.delta_secs();
@@ -1381,6 +1749,6 @@ fn hud_sys(
         };
     }
     if let Ok(mut t) = help.single_mut() {
-        t.0 = "ЛКМ — поставить башню / улучшить · ПКМ-клик по башне — снести · зажми ЛКМ/ПКМ и води мышкой — вращать камеру · колесо — зум · 1-5 — выбор башни · Esc — меню · R — заново".to_string();
+        t.0 = "ЛКМ — поставить/улучшить башню · ПКМ — снести · зажми ЛКМ/ПКМ и води мышкой — камера · колесо — зум · 1-5 — башни · M — магнит · F — заморозка · Esc — меню".to_string();
     }
 }
