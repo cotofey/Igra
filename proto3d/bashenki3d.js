@@ -2131,7 +2131,7 @@ async function __wbg_init_once(module_or_path) {
     }
 
     if (module_or_path === undefined) {
-        module_or_path = new URL('bashenki3d_bg.wasm', import.meta.url);
+        module_or_path = new URL('bashenki3d_bg.wasm?v=1796739586', import.meta.url);
     }
     const imports = __wbg_get_imports();
 
