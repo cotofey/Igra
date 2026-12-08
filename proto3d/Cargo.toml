@@ -17,6 +17,7 @@ bevy = { version = "0.16.1", default-features = false, features = [
   "bevy_gltf",
   "png",
   "jpeg",
+  "bevy_ui",
 ] }
 
 [profile.wasm]
